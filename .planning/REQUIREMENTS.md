@@ -31,42 +31,42 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 
 ### Contract
 
-- [ ] **TS-ENVELOPE**: The phone speaks the existing {id, type, payload} envelope, including agent:register, mcp:execute-action, the snapshot and read types, mcp:result, and a 25-second mcp:ping. It is not a new MCP dialect.
+- [x] **TS-ENVELOPE**: The phone speaks the existing {id, type, payload} envelope, including agent:register, mcp:execute-action, the snapshot and read types, mcp:result, and a 25-second mcp:ping. It is not a new MCP dialect.
 - [x] **TS-TOOL-SURFACE**: The --phone surface advertises FSB's tool names. Hidden tools are absent, not fake successes. Phase 4–6 tools stay unadvertised until those phases land.
 - [x] **TS-QUEUE-OWNERSHIP**: The FIFO mutation queue, read-only bypass, ownership cap of 8, and mandatory visual_reason plus allowlisted client keep working. The phone mints window handles in the existing tab shape.
-- [ ] **TS-GRAMMAR**: get_page_snapshot emits FSB's markdown grammar: app-identity header, existing region order, one Keyboard line, eN refs, and the 12,000-character / 80-element defaults. Grammar changes only if the spike records a measured reason before the projector is committed.
-- [ ] **TS-DISPATCH-FIELDS**: get_page_snapshot returns {success, tool, snapshot, elementCount, url, tabId}. url is app://package/activity. tabId is a window handle.
-- [ ] **TS-REFS**: eN refs are a per-session locator hash. uniqueId wins when present. A miss returns refStale and performs no gesture. Bounds are not the primary hash.
-- [ ] **TS-VERIFY**: Action tools return hadEffect and a change_report from a pre/post tree diff. Settled means a bounded idle wait, starting at 500 ms max and 100 ms quiet, not a fixed sleep.
-- [ ] **TS-STUCK**: Identical snapshot hash three times stops the action. Force stop at five. No reflective retry.
-- [ ] **TS-PASSWORD-MASK**: Password nodes are masked in the first snapshot, in DOM JSON, in logs, and in anything the recorder writes. A filled value does not reappear.
+- [x] **TS-GRAMMAR**: get_page_snapshot emits FSB's markdown grammar: app-identity header, existing region order, one Keyboard line, eN refs, and the 12,000-character / 80-element defaults. Grammar changes only if the spike records a measured reason before the projector is committed.
+- [x] **TS-DISPATCH-FIELDS**: get_page_snapshot returns {success, tool, snapshot, elementCount, url, tabId}. url is app://package/activity. tabId is a window handle.
+- [x] **TS-REFS**: eN refs are a per-session locator hash. uniqueId wins when present. A miss returns refStale and performs no gesture. Bounds are not the primary hash.
+- [x] **TS-VERIFY**: Action tools return hadEffect and a change_report from a pre/post tree diff. Settled means a bounded idle wait, starting at 500 ms max and 100 ms quiet, not a fixed sleep.
+- [x] **TS-STUCK**: Identical snapshot hash three times stops the action. Force stop at five. No reflective retry.
+- [x] **TS-PASSWORD-MASK**: Password nodes are masked in the first snapshot, in DOM JSON, in logs, and in anything the recorder writes. A filled value does not reappear.
 - [x] **TS-DEFECTS**: selector:e5 resolves as a ref. get_dom_snapshot honors its advertised element cap. No persistent seen-set causes a later snapshot to omit elements.
-- [ ] **TS-SCREENSHOT**: Screenshot fallback fires only on zero interactive nodes, expected text absent from the tree, an unchanged tree after an action that should have changed the screen, or an explicit capture_screenshot. JPEG, about 720 px, on demand. A secure window is a typed error. No-go packages are not screenshotted.
+- [x] **TS-SCREENSHOT**: Screenshot fallback fires only on zero interactive nodes, expected text absent from the tree, an unchanged tree after an action that should have changed the screen, or an explicit capture_screenshot. JPEG, about 720 px, on demand. A secure window is a typed error. No-go packages are not screenshotted.
 - [x] **TS-BRIDGE**: The hub accepts fsb-device:// identities, keeps the Chrome slot, maps deviceClients, stamps device from the server, and authenticates a device socket before any forward traffic. The loopback constructor still throws on a non-loopback bind.
-- [ ] **TS-NEARBY**: install --phone performs adb install, adb reverse tcp:7225 tcp:7225, and QR pairing. A coding agent can complete launcher to messaging app to calendar over stdio when a device or emulator is available. If it is not, the gap is logged and the phase still exits.
-- [ ] **TS-QR**: A first pairing prints a single-use QR in the terminal and on any surface that already exists. The QR expires in 60 seconds. The binding lasts 60 days, or until revoke, wipe, or cache clear.
+- [x] **TS-NEARBY**: install --phone performs adb install, adb reverse tcp:7225 tcp:7225, and QR pairing. A coding agent can complete launcher to messaging app to calendar over stdio when a device or emulator is available. If it is not, the gap is logged and the phase still exits.
+- [x] **TS-QR**: A first pairing prints a single-use QR in the terminal and on any surface that already exists. The QR expires in 60 seconds. The binding lasts 60 days, or until revoke, wipe, or cache clear.
 - [x] **TS-LAN**: A cable-free nearby phone enters through a separate authenticated listener that injects a socket. The hub itself stays loopback-only.
-- [ ] **TS-SERVICE**: The app is a Kotlin AccessibilityService, min SDK 30, with the flags the architecture names, never isAccessibilityTool. type_text tries ACTION_SET_TEXT, then the service InputConnection on API 33+. API 30–32 failure is a typed error, not a per-key tap.
-- [ ] **TS-RECORDER**: complete_task, partial_task, and fail_task close a session with the existing agent-scoped fields. Message bodies from messaging apps are not retained.
-- [ ] **TS-NOGO**: Banking, payments, authenticators, SMS, email, password managers, health, children's apps, Settings grant pages, the permission controller, and the package installer are refused at execution time.
-- [ ] **TS-SELF-DISABLE**: The service unbinds and refuses to act when Advanced Protection is on, the device is locked, a no-go package is foreground, pairing is lost, or the classifier hook flags the screen. API 36+ Advanced Protection fails closed.
-- [ ] **TS-PAUSE**: A user touch cancels the in-flight gesture and does not auto-resume.
-- [ ] **TS-GATES**: Sends, purchases, deletions, account and security changes, installs, and permission grants require an on-phone prompt. While a gate is open, every action is refused, including click_at. There is no confirmed argument the model can set.
-- [ ] **TS-OTP**: The agent never reads or fills an OTP. The human types it. There is no SMS permission, notification listener, or clipboard tool.
-- [ ] **TS-INDICATOR**: A persistent foreground notification, an overlay badge while bound, and a distinct agent-acting state are visible whenever the service is on. The overlay uses the PR #173 overlay palette.
-- [ ] **TS-KILL**: A volume chord and a notification action each unbind the service and revoke the session token.
-- [ ] **TS-CONSENT**: The consent screen names what will run, the task, allowed packages, and duration. The remote phase names the remote agent on the same screen.
-- [ ] **TS-DATAMARK**: Tree-derived strings in tool results are marked untrusted content, not bare prose.
-- [ ] **TS-NORETAIN**: Recorder, logs, and later replay do not retain messaging-app message bodies.
-- [ ] **TS-PING**: The phone sends mcp:ping every 25 seconds and reconnects with backoff from 2 seconds to 30 seconds. Reconnect does not replay the last gesture.
+- [x] **TS-SERVICE**: The app is a Kotlin AccessibilityService, min SDK 30, with the flags the architecture names, never isAccessibilityTool. type_text tries ACTION_SET_TEXT, then the service InputConnection on API 33+. API 30–32 failure is a typed error, not a per-key tap.
+- [x] **TS-RECORDER**: complete_task, partial_task, and fail_task close a session with the existing agent-scoped fields. Message bodies from messaging apps are not retained.
+- [x] **TS-NOGO**: Banking, payments, authenticators, SMS, email, password managers, health, children's apps, Settings grant pages, the permission controller, and the package installer are refused at execution time.
+- [x] **TS-SELF-DISABLE**: The service unbinds and refuses to act when Advanced Protection is on, the device is locked, a no-go package is foreground, pairing is lost, or the classifier hook flags the screen. API 36+ Advanced Protection fails closed.
+- [x] **TS-PAUSE**: A user touch cancels the in-flight gesture and does not auto-resume.
+- [x] **TS-GATES**: Sends, purchases, deletions, account and security changes, installs, and permission grants require an on-phone prompt. While a gate is open, every action is refused, including click_at. There is no confirmed argument the model can set.
+- [x] **TS-OTP**: The agent never reads or fills an OTP. The human types it. There is no SMS permission, notification listener, or clipboard tool.
+- [x] **TS-INDICATOR**: A persistent foreground notification, an overlay badge while bound, and a distinct agent-acting state are visible whenever the service is on. The overlay uses the PR #173 overlay palette.
+- [x] **TS-KILL**: A volume chord and a notification action each unbind the service and revoke the session token.
+- [x] **TS-CONSENT**: The consent screen names what will run, the task, allowed packages, and duration. The remote phase names the remote agent on the same screen.
+- [x] **TS-DATAMARK**: Tree-derived strings in tool results are marked untrusted content, not bare prose.
+- [x] **TS-NORETAIN**: Recorder, logs, and later replay do not retain messaging-app message bodies.
+- [x] **TS-PING**: The phone sends mcp:ping every 25 seconds and reconnects with backoff from 2 seconds to 30 seconds. Reconnect does not replay the last gesture.
 - [x] **TS-REPO**: All code stays in this repository. vendor/fsb has no .git, no upstream remote, and no publish workflow. A check fails if a plan would push or open a PR against fullselfbrowsing/FSB.
-- [ ] **TS-NOT-TOOL**: The manifest and service XML do not declare isAccessibilityTool. CI fails if that string appears.
-- [ ] **TS-VISIBILITY**: Launchable apps come from queryIntentActivities(MAIN/LAUNCHER) and queries. QUERY_ALL_PACKAGES is absent.
+- [x] **TS-NOT-TOOL**: The manifest and service XML do not declare isAccessibilityTool. CI fails if that string appears.
+- [x] **TS-VISIBILITY**: Launchable apps come from queryIntentActivities(MAIN/LAUNCHER) and queries. QUERY_ALL_PACKAGES is absent.
 - [x] **TS-SDK-PIN**: The vendored server stays on @modelcontextprotocol/sdk 1.29.0. v2 packages are a relay front door only. No v1-to-v2 codemod.
 ### Required product surfaces
 
 - [x] **RD-SPIKE**: A throwaway mirror page produces a measurement table of tokens, fidelity, latency, and RecyclerView ref stability, or a logged device gap. android/ and vendor/fsb/ do not import it.
-- [ ] **RD-DESIGN**: Every user-visible surface uses the PR #173 tokens. Product accent is #ff6b35. Overlay accent is #ff8c00. They are not swapped. There is no polish phase and no Material You skin.
+- [x] **RD-DESIGN**: Every user-visible surface uses the PR #173 tokens. Product accent is #ff6b35. Overlay accent is #ff8c00. They are not swapped. There is no polish phase and no Material You skin.
 - [ ] **RD-REMOTE**: The same cross-app task can run through the existing Fly app fsb-server. This run does not create a Fly app and does not deploy. A missing credential is logged.
 - [ ] **RD-OAUTH**: The relay is an OAuth 2.1 resource server: PKCE S256, protected-resource metadata, audience binding, user consent on every connection, no client_credentials. Tokens not issued for this server are rejected.
 - [ ] **RD-WIRES**: One relay endpoint speaks legacy Streamable HTTP and the 2026-07-28 stateless shape, modern-first.
@@ -92,31 +92,31 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [ ] **RD-PLAY-DECISION**: A decision record says the autonomous agent stays off Play and the scripted SKU is not started. No scripted-SKU code exists.
 ### Direct tools
 
-- [ ] **TOOL-D01**: click uses ACTION_CLICK, then a tap at the bounds centre if that action fails.
-- [ ] **TOOL-D02**: double_click sends two taps.
-- [ ] **TOOL-D03**: double_click_at sends two taps at coordinates.
-- [ ] **TOOL-D04**: click_and_hold uses ACTION_LONG_CLICK, with a gesture fallback.
-- [ ] **TOOL-D05**: click_at taps at coordinates.
-- [ ] **TOOL-D06**: drag sends a dispatchGesture stroke within the platform stroke and duration caps.
-- [ ] **TOOL-D07**: scroll_at sends a dispatchGesture stroke at coordinates.
-- [ ] **TOOL-D08**: type_text uses ACTION_SET_TEXT, then the service InputConnection or the agent IME when that is refused.
-- [ ] **TOOL-D09**: clear_input empties the field through the same path as type_text.
-- [ ] **TOOL-D10**: insert_text commits text at the cursor.
-- [ ] **TOOL-D11**: press_enter sends the IME editor action, else KEYCODE_ENTER.
-- [ ] **TOOL-D12**: check_box clicks a checkable node and verifies isChecked.
-- [ ] **TOOL-D13**: focus uses ACTION_FOCUS or ACTION_ACCESSIBILITY_FOCUS.
-- [ ] **TOOL-D14**: select_text_range uses ACTION_SET_SELECTION.
-- [ ] **TOOL-D15**: scroll uses ACTION_SCROLL_FORWARD or BACKWARD, with a swipe fallback.
-- [ ] **TOOL-D16**: go_back sends GLOBAL_ACTION_BACK.
-- [ ] **TOOL-D17**: back sends GLOBAL_ACTION_BACK with back's own status envelope.
-- [ ] **TOOL-D18**: get_page_snapshot returns the markdown projection of getWindows().
-- [ ] **TOOL-D19**: read_page returns the text walk of the active window after the same stability wait.
-- [ ] **TOOL-D20**: get_text returns node text and content description, datamarked.
-- [ ] **TOOL-D21**: get_attribute returns node properties and does not return a password value.
+- [x] **TOOL-D01**: click uses ACTION_CLICK, then a tap at the bounds centre if that action fails.
+- [x] **TOOL-D02**: double_click sends two taps.
+- [x] **TOOL-D03**: double_click_at sends two taps at coordinates.
+- [x] **TOOL-D04**: click_and_hold uses ACTION_LONG_CLICK, with a gesture fallback.
+- [x] **TOOL-D05**: click_at taps at coordinates.
+- [x] **TOOL-D06**: drag sends a dispatchGesture stroke within the platform stroke and duration caps.
+- [x] **TOOL-D07**: scroll_at sends a dispatchGesture stroke at coordinates.
+- [x] **TOOL-D08**: type_text uses ACTION_SET_TEXT, then the service InputConnection or the agent IME when that is refused.
+- [x] **TOOL-D09**: clear_input empties the field through the same path as type_text.
+- [x] **TOOL-D10**: insert_text commits text at the cursor.
+- [x] **TOOL-D11**: press_enter sends the IME editor action, else KEYCODE_ENTER.
+- [x] **TOOL-D12**: check_box clicks a checkable node and verifies isChecked.
+- [x] **TOOL-D13**: focus uses ACTION_FOCUS or ACTION_ACCESSIBILITY_FOCUS.
+- [x] **TOOL-D14**: select_text_range uses ACTION_SET_SELECTION.
+- [x] **TOOL-D15**: scroll uses ACTION_SCROLL_FORWARD or BACKWARD, with a swipe fallback.
+- [x] **TOOL-D16**: go_back sends GLOBAL_ACTION_BACK.
+- [x] **TOOL-D17**: back sends GLOBAL_ACTION_BACK with back's own status envelope.
+- [x] **TOOL-D18**: get_page_snapshot returns the markdown projection of getWindows().
+- [x] **TOOL-D19**: read_page returns the text walk of the active window after the same stability wait.
+- [x] **TOOL-D20**: get_text returns node text and content description, datamarked.
+- [x] **TOOL-D21**: get_attribute returns node properties and does not return a password value.
 - [ ] **TOOL-D22**: get_site_guide keeps its contract and is keyed by package.
-- [ ] **TOOL-D23**: complete_task closes the recorder session.
-- [ ] **TOOL-D24**: partial_task closes the recorder session.
-- [ ] **TOOL-D25**: fail_task closes the recorder session.
+- [x] **TOOL-D23**: complete_task closes the recorder session.
+- [x] **TOOL-D24**: partial_task closes the recorder session.
+- [x] **TOOL-D25**: fail_task closes the recorder session.
 - [ ] **TOOL-D26**: list_sessions reads the Kotlin recorder.
 - [ ] **TOOL-D27**: get_session_detail reads one recorded session.
 - [ ] **TOOL-D28**: get_session_replay returns the replay manifest.
@@ -124,25 +124,25 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [ ] **TOOL-D30**: get_logs returns logs without messaging-app message bodies.
 - [ ] **TOOL-D31**: search_memory searches package-keyed memory.
 - [ ] **TOOL-D32**: get_memory_stats returns the memory store stats.
-- [ ] **TOOL-D33**: start_visual_session remains the existing TOOL_REMOVED stub.
-- [ ] **TOOL-D34**: end_visual_session remains the existing TOOL_REMOVED stub.
+- [x] **TOOL-D33**: start_visual_session remains the existing TOOL_REMOVED stub.
+- [x] **TOOL-D34**: end_visual_session remains the existing TOOL_REMOVED stub.
 ### Adapted tools
 
-- [ ] **TOOL-A01**: drag_variable_speed is a gesture chain with continueStroke.
-- [ ] **TOOL-A02**: drag_drop gestures from the source bounds centre to the target bounds centre.
-- [ ] **TOOL-A03**: press_key covers back, home, dpad, enter, and keycodes. ctrl, shift, and alt are dropped, not faked.
-- [ ] **TOOL-A04**: select_option opens the spinner and chooses the option text in the new window.
-- [ ] **TOOL-A05**: right_click is a long press that opens the context menu.
-- [ ] **TOOL-A06**: scroll_to_top repeats scroll until the snapshot hash stops changing.
-- [ ] **TOOL-A07**: scroll_to_bottom repeats scroll until the snapshot hash stops changing.
-- [ ] **TOOL-A08**: scroll_to_element uses ACTION_SHOW_ON_SCREEN, else scrolls until the locator resolves.
-- [ ] **TOOL-A09**: navigate fires an ACTION_VIEW intent, deep link, or app shortcut. It is not a browser navigation.
-- [ ] **TOOL-A10**: list_tabs returns getWindows() plus launchable apps.
-- [ ] **TOOL-A11**: open_tab launches an app by package or deep link and still honors the no-go list.
-- [ ] **TOOL-A12**: switch_tab brings an app forward.
-- [ ] **TOOL-A13**: close_tab sends GLOBAL_ACTION_HOME and does not claim a force-stop.
-- [ ] **TOOL-A14**: get_dom_snapshot returns the reduced JSON projection and keeps delta encoding.
-- [ ] **TOOL-A15**: capture_screenshot returns a viewport JPEG. full_page, element, and device_mode are dropped.
+- [x] **TOOL-A01**: drag_variable_speed is a gesture chain with continueStroke.
+- [x] **TOOL-A02**: drag_drop gestures from the source bounds centre to the target bounds centre.
+- [x] **TOOL-A03**: press_key covers back, home, dpad, enter, and keycodes. ctrl, shift, and alt are dropped, not faked.
+- [x] **TOOL-A04**: select_option opens the spinner and chooses the option text in the new window.
+- [x] **TOOL-A05**: right_click is a long press that opens the context menu.
+- [x] **TOOL-A06**: scroll_to_top repeats scroll until the snapshot hash stops changing.
+- [x] **TOOL-A07**: scroll_to_bottom repeats scroll until the snapshot hash stops changing.
+- [x] **TOOL-A08**: scroll_to_element uses ACTION_SHOW_ON_SCREEN, else scrolls until the locator resolves.
+- [x] **TOOL-A09**: navigate fires an ACTION_VIEW intent, deep link, or app shortcut. It is not a browser navigation.
+- [x] **TOOL-A10**: list_tabs returns getWindows() plus launchable apps.
+- [x] **TOOL-A11**: open_tab launches an app by package or deep link and still honors the no-go list.
+- [x] **TOOL-A12**: switch_tab brings an app forward.
+- [x] **TOOL-A13**: close_tab sends GLOBAL_ACTION_HOME and does not claim a force-stop.
+- [x] **TOOL-A14**: get_dom_snapshot returns the reduced JSON projection and keeps delta encoding.
+- [x] **TOOL-A15**: capture_screenshot returns a viewport JPEG. full_page, element, and device_mode are dropped.
 - [ ] **TOOL-A16**: run_task starts an on-phone loop and returns a handle. It is hidden until the remote phase.
 - [ ] **TOOL-A17**: stop_task stops that loop. It is hidden until the remote phase.
 - [ ] **TOOL-A18**: get_task_status reports the handle. It is hidden until the remote phase.
@@ -158,16 +158,16 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [ ] **TOOL-A28**: invoke_capability executes an intent, deep link, app shortcut, or RemoteInput, and a RemoteInput reply hits the send gate.
 ### Hidden tools
 
-- [ ] **TOOL-H01**: hover is absent from the phone surface.
-- [ ] **TOOL-H02**: drop_file is absent. A file picker, if a task needs one, is ordinary UI.
-- [ ] **TOOL-H03**: upload_file is absent.
-- [ ] **TOOL-H04**: execute_js is absent.
-- [ ] **TOOL-H05**: set_attribute is absent.
-- [ ] **TOOL-H06**: fill_sheet is absent.
-- [ ] **TOOL-H07**: read_sheet is absent.
-- [ ] **TOOL-H08**: search is absent. An in-app search field is an ordinary ref.
-- [ ] **TOOL-H09**: go_forward is absent.
-- [ ] **TOOL-H10**: refresh is absent.
+- [x] **TOOL-H01**: hover is absent from the phone surface.
+- [x] **TOOL-H02**: drop_file is absent. A file picker, if a task needs one, is ordinary UI.
+- [x] **TOOL-H03**: upload_file is absent.
+- [x] **TOOL-H04**: execute_js is absent.
+- [x] **TOOL-H05**: set_attribute is absent.
+- [x] **TOOL-H06**: fill_sheet is absent.
+- [x] **TOOL-H07**: read_sheet is absent.
+- [x] **TOOL-H08**: search is absent. An in-app search field is an ordinary ref.
+- [x] **TOOL-H09**: go_forward is absent.
+- [x] **TOOL-H10**: refresh is absent.
 ## v2 Requirements
 
 None. Do not move the remote phone, parity, or distribution out of this milestone.
@@ -213,40 +213,40 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| TS-ENVELOPE | Phase 3 | Pending |
+| TS-ENVELOPE | Phase 3 | Complete |
 | TS-TOOL-SURFACE | Phase 2 | Complete |
 | TS-QUEUE-OWNERSHIP | Phase 2 | Complete |
-| TS-GRAMMAR | Phase 3 | Pending |
-| TS-DISPATCH-FIELDS | Phase 3 | Pending |
-| TS-REFS | Phase 3 | Pending |
-| TS-VERIFY | Phase 3 | Pending |
-| TS-STUCK | Phase 3 | Pending |
-| TS-PASSWORD-MASK | Phase 3 | Pending |
+| TS-GRAMMAR | Phase 3 | Complete |
+| TS-DISPATCH-FIELDS | Phase 3 | Complete |
+| TS-REFS | Phase 3 | Complete |
+| TS-VERIFY | Phase 3 | Complete |
+| TS-STUCK | Phase 3 | Complete |
+| TS-PASSWORD-MASK | Phase 3 | Complete |
 | TS-DEFECTS | Phase 2 | Complete |
-| TS-SCREENSHOT | Phase 3 | Pending |
+| TS-SCREENSHOT | Phase 3 | Complete |
 | TS-BRIDGE | Phase 2 | Complete |
-| TS-NEARBY | Phase 3 | Pending |
-| TS-QR | Phase 3 | Pending |
+| TS-NEARBY | Phase 3 | Complete |
+| TS-QR | Phase 3 | Complete |
 | TS-LAN | Phase 2 | Complete |
-| TS-SERVICE | Phase 3 | Pending |
-| TS-RECORDER | Phase 3 | Pending |
-| TS-NOGO | Phase 3 | Pending |
-| TS-SELF-DISABLE | Phase 3 | Pending |
-| TS-PAUSE | Phase 3 | Pending |
-| TS-GATES | Phase 3 | Pending |
-| TS-OTP | Phase 3 | Pending |
-| TS-INDICATOR | Phase 3 | Pending |
-| TS-KILL | Phase 3 | Pending |
-| TS-CONSENT | Phase 3 | Pending |
-| TS-DATAMARK | Phase 3 | Pending |
-| TS-NORETAIN | Phase 3 | Pending |
-| TS-PING | Phase 3 | Pending |
+| TS-SERVICE | Phase 3 | Complete |
+| TS-RECORDER | Phase 3 | Complete |
+| TS-NOGO | Phase 3 | Complete |
+| TS-SELF-DISABLE | Phase 3 | Complete |
+| TS-PAUSE | Phase 3 | Complete |
+| TS-GATES | Phase 3 | Complete |
+| TS-OTP | Phase 3 | Complete |
+| TS-INDICATOR | Phase 3 | Complete |
+| TS-KILL | Phase 3 | Complete |
+| TS-CONSENT | Phase 3 | Complete |
+| TS-DATAMARK | Phase 3 | Complete |
+| TS-NORETAIN | Phase 3 | Complete |
+| TS-PING | Phase 3 | Complete |
 | TS-REPO | Phase 2 | Complete |
-| TS-NOT-TOOL | Phase 3 | Pending |
-| TS-VISIBILITY | Phase 3 | Pending |
+| TS-NOT-TOOL | Phase 3 | Complete |
+| TS-VISIBILITY | Phase 3 | Complete |
 | TS-SDK-PIN | Phase 2 | Complete |
 | RD-SPIKE | Phase 1 | Complete |
-| RD-DESIGN | Phase 3 | Pending |
+| RD-DESIGN | Phase 3 | Complete |
 | RD-REMOTE | Phase 4 | Pending |
 | RD-OAUTH | Phase 4 | Pending |
 | RD-WIRES | Phase 4 | Pending |
@@ -270,31 +270,31 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | RD-LIMITED | Phase 7 | Pending |
 | RD-PILOT-NOTE | Phase 7 | Pending |
 | RD-PLAY-DECISION | Phase 7 | Pending |
-| TOOL-D01 | Phase 3 | Pending |
-| TOOL-D02 | Phase 3 | Pending |
-| TOOL-D03 | Phase 3 | Pending |
-| TOOL-D04 | Phase 3 | Pending |
-| TOOL-D05 | Phase 3 | Pending |
-| TOOL-D06 | Phase 3 | Pending |
-| TOOL-D07 | Phase 3 | Pending |
-| TOOL-D08 | Phase 3 | Pending |
-| TOOL-D09 | Phase 3 | Pending |
-| TOOL-D10 | Phase 3 | Pending |
-| TOOL-D11 | Phase 3 | Pending |
-| TOOL-D12 | Phase 3 | Pending |
-| TOOL-D13 | Phase 3 | Pending |
-| TOOL-D14 | Phase 3 | Pending |
-| TOOL-D15 | Phase 3 | Pending |
-| TOOL-D16 | Phase 3 | Pending |
-| TOOL-D17 | Phase 3 | Pending |
-| TOOL-D18 | Phase 3 | Pending |
-| TOOL-D19 | Phase 3 | Pending |
-| TOOL-D20 | Phase 3 | Pending |
-| TOOL-D21 | Phase 3 | Pending |
+| TOOL-D01 | Phase 3 | Complete |
+| TOOL-D02 | Phase 3 | Complete |
+| TOOL-D03 | Phase 3 | Complete |
+| TOOL-D04 | Phase 3 | Complete |
+| TOOL-D05 | Phase 3 | Complete |
+| TOOL-D06 | Phase 3 | Complete |
+| TOOL-D07 | Phase 3 | Complete |
+| TOOL-D08 | Phase 3 | Complete |
+| TOOL-D09 | Phase 3 | Complete |
+| TOOL-D10 | Phase 3 | Complete |
+| TOOL-D11 | Phase 3 | Complete |
+| TOOL-D12 | Phase 3 | Complete |
+| TOOL-D13 | Phase 3 | Complete |
+| TOOL-D14 | Phase 3 | Complete |
+| TOOL-D15 | Phase 3 | Complete |
+| TOOL-D16 | Phase 3 | Complete |
+| TOOL-D17 | Phase 3 | Complete |
+| TOOL-D18 | Phase 3 | Complete |
+| TOOL-D19 | Phase 3 | Complete |
+| TOOL-D20 | Phase 3 | Complete |
+| TOOL-D21 | Phase 3 | Complete |
 | TOOL-D22 | Phase 5 | Pending |
-| TOOL-D23 | Phase 3 | Pending |
-| TOOL-D24 | Phase 3 | Pending |
-| TOOL-D25 | Phase 3 | Pending |
+| TOOL-D23 | Phase 3 | Complete |
+| TOOL-D24 | Phase 3 | Complete |
+| TOOL-D25 | Phase 3 | Complete |
 | TOOL-D26 | Phase 6 | Pending |
 | TOOL-D27 | Phase 6 | Pending |
 | TOOL-D28 | Phase 6 | Pending |
@@ -302,23 +302,23 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-D30 | Phase 6 | Pending |
 | TOOL-D31 | Phase 5 | Pending |
 | TOOL-D32 | Phase 5 | Pending |
-| TOOL-D33 | Phase 3 | Pending |
-| TOOL-D34 | Phase 3 | Pending |
-| TOOL-A01 | Phase 3 | Pending |
-| TOOL-A02 | Phase 3 | Pending |
-| TOOL-A03 | Phase 3 | Pending |
-| TOOL-A04 | Phase 3 | Pending |
-| TOOL-A05 | Phase 3 | Pending |
-| TOOL-A06 | Phase 3 | Pending |
-| TOOL-A07 | Phase 3 | Pending |
-| TOOL-A08 | Phase 3 | Pending |
-| TOOL-A09 | Phase 3 | Pending |
-| TOOL-A10 | Phase 3 | Pending |
-| TOOL-A11 | Phase 3 | Pending |
-| TOOL-A12 | Phase 3 | Pending |
-| TOOL-A13 | Phase 3 | Pending |
-| TOOL-A14 | Phase 3 | Pending |
-| TOOL-A15 | Phase 3 | Pending |
+| TOOL-D33 | Phase 3 | Complete |
+| TOOL-D34 | Phase 3 | Complete |
+| TOOL-A01 | Phase 3 | Complete |
+| TOOL-A02 | Phase 3 | Complete |
+| TOOL-A03 | Phase 3 | Complete |
+| TOOL-A04 | Phase 3 | Complete |
+| TOOL-A05 | Phase 3 | Complete |
+| TOOL-A06 | Phase 3 | Complete |
+| TOOL-A07 | Phase 3 | Complete |
+| TOOL-A08 | Phase 3 | Complete |
+| TOOL-A09 | Phase 3 | Complete |
+| TOOL-A10 | Phase 3 | Complete |
+| TOOL-A11 | Phase 3 | Complete |
+| TOOL-A12 | Phase 3 | Complete |
+| TOOL-A13 | Phase 3 | Complete |
+| TOOL-A14 | Phase 3 | Complete |
+| TOOL-A15 | Phase 3 | Complete |
 | TOOL-A16 | Phase 4 | Pending |
 | TOOL-A17 | Phase 4 | Pending |
 | TOOL-A18 | Phase 4 | Pending |
@@ -332,16 +332,16 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-A26 | Phase 5 | Pending |
 | TOOL-A27 | Phase 6 | Pending |
 | TOOL-A28 | Phase 6 | Pending |
-| TOOL-H01 | Phase 3 | Pending |
-| TOOL-H02 | Phase 3 | Pending |
-| TOOL-H03 | Phase 3 | Pending |
-| TOOL-H04 | Phase 3 | Pending |
-| TOOL-H05 | Phase 3 | Pending |
-| TOOL-H06 | Phase 3 | Pending |
-| TOOL-H07 | Phase 3 | Pending |
-| TOOL-H08 | Phase 3 | Pending |
-| TOOL-H09 | Phase 3 | Pending |
-| TOOL-H10 | Phase 3 | Pending |
+| TOOL-H01 | Phase 3 | Complete |
+| TOOL-H02 | Phase 3 | Complete |
+| TOOL-H03 | Phase 3 | Complete |
+| TOOL-H04 | Phase 3 | Complete |
+| TOOL-H05 | Phase 3 | Complete |
+| TOOL-H06 | Phase 3 | Complete |
+| TOOL-H07 | Phase 3 | Complete |
+| TOOL-H08 | Phase 3 | Complete |
+| TOOL-H09 | Phase 3 | Complete |
+| TOOL-H10 | Phase 3 | Complete |
 
 **Coverage:**
 - v1 requirements: 129 total
