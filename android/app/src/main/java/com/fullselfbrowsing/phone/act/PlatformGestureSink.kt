@@ -3,6 +3,7 @@ package com.fullselfbrowsing.phone.act
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 
 class PlatformGestureSink(
@@ -32,6 +33,10 @@ class PlatformGestureSink(
     fun dispatch(gesture: GestureDescription, strokes: Int, durationMs: Long): Boolean {
         if (strokes > 20 || durationMs > 60_000L) return false
         return service.dispatchGesture(gesture, null, null)
+    }
+
+    fun takeScreenshot(callback: AccessibilityService.TakeScreenshotCallback) {
+        service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, callback)
     }
 
     fun continued(

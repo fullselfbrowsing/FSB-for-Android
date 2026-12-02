@@ -78,7 +78,9 @@ export function registerScreenshotTools(
         if (result.success !== true) return mapScreenshotError(result);
 
         const imageData = typeof result.image_data === 'string' ? result.image_data : '';
-        const mimeType = result.mime_type === 'image/png' ? 'image/png' : null;
+        const mimeType = result.mime_type === 'image/png' || result.mime_type === 'image/jpeg'
+          ? result.mime_type
+          : null;
         if (!imageData || !mimeType) {
           return mapScreenshotError({
             success: false,
