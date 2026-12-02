@@ -3,6 +3,17 @@ import type { Express, Request, Response } from 'express';
 import { errors, Provider } from 'oidc-provider';
 import { clientDisplayName, renderConsentPage } from './consent.ts';
 
+let consentedAgentName: string | undefined;
+
+export function lastConsentedAgentName(): string | undefined {
+  return consentedAgentName;
+}
+
+export function noteConsentedClient(clientId: string): string {
+  consentedAgentName = clientDisplayName(clientId);
+  return consentedAgentName;
+}
+
 const publicResources = [
   'https://fsb-server.fly.dev/mcp',
   'https://full-selfbrowsing.com/mcp',
@@ -199,9 +210,11 @@ export function attachAuthorization(app: Express, port: number): { close: () => 
     try {
       const details = await provider.interactionDetails(req, res);
       const accountId = details.session?.accountId ?? 'relay-operator';
+      const clientId = String(details.params.client_id);
+      noteConsentedClient(clientId);
       const grant = new provider.Grant({
         accountId,
-        clientId: String(details.params.client_id),
+        clientId,
       });
       grant.addOIDCScope('openid');
       for (const indicator of resourceList(details.params.resource)) {

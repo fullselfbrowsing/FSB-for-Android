@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import Ws from 'ws';
 import { startHarness, type Harness } from '../src/harness.ts';
 import { mintPairingToken } from '../../../vendor/fsb/mcp/src/relay/device-hub.ts';
 import { accessToken, modernToolCall } from './mcp-client.ts';
@@ -62,6 +63,40 @@ describe('device disconnect', { concurrency: false }, () => {
       await harness.close();
     }
   });
+});
+
+test('a phone-shaped device:auth uses the Origin header and does not need payload.origin', async () => {
+  const harness = await startHarness();
+  try {
+    const minted = mintPairingToken();
+    const first = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
+    await new Promise<void>((resolve, reject) => {
+      first.addEventListener('open', () => resolve(), { once: true });
+      first.addEventListener('error', () => reject(new Error('pair socket failed')), { once: true });
+    });
+    const paired = new Promise<string>((resolve) => {
+      first.addEventListener('message', (event) => resolve(String(event.data)), { once: true });
+    });
+    first.send(JSON.stringify({ id: 'pair', type: 'device:pair', payload: { token: minted.token } }));
+    const payload = JSON.parse(await paired).payload as { deviceId: string; secret: string };
+    first.close();
+    const origin = `fsb-device://${payload.deviceId}`;
+    const second = new Ws(`ws://127.0.0.1:${harness.port}/device`, { headers: { origin } });
+    const closed = new Promise<number>((resolve) => {
+      second.addEventListener('close', (event) => resolve(event.code), { once: true });
+    });
+    await new Promise<void>((resolve, reject) => {
+      second.addEventListener('open', () => resolve(), { once: true });
+      second.addEventListener('error', () => reject(new Error('auth socket failed')), { once: true });
+    });
+    second.send(JSON.stringify({ id: 'auth', type: 'device:auth', payload: { secret: payload.secret } }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.notEqual(second.readyState, Ws.CLOSED);
+    second.close();
+    assert.notEqual(await closed, 1008);
+  } finally {
+    await harness.close();
+  }
 });
 
 async function pairPhone(harness: Harness): Promise<{ socket: WebSocket; received: Promise<void> }> {

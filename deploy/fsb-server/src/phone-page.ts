@@ -1,8 +1,10 @@
 import type { Express, Request, Response } from 'express';
 import { listBindings, livePairingQr, mintPairingToken, revokeBinding } from '../../../vendor/fsb/mcp/src/relay/device-hub.ts';
+import { lastConsentedAgentName } from './oauth.ts';
 
 function page(port: number): string {
-  if (!livePairingQr(port)) mintPairingToken(Date.now(), 'agent.example');
+  const consented = lastConsentedAgentName();
+  if (!livePairingQr(port) && consented) mintPairingToken(Date.now(), consented);
   const bindings = listBindings();
   const qr = livePairingQr(port) ?? '';
   const rows = bindings.map((binding) => (

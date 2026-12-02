@@ -266,7 +266,11 @@ class BridgeClient(
         fun authFrame(deviceId: String, secret: String): Outbound {
             return Outbound(
                 type = "device:auth",
-                json = EnvelopeCodec.encode("auth", "device:auth", """{"secret":"$secret"}"""),
+                json = EnvelopeCodec.encode(
+                    "auth",
+                    "device:auth",
+                    """{"secret":"$secret","origin":"fsb-device://$deviceId"}""",
+                ),
                 origin = "fsb-device://$deviceId",
             )
         }

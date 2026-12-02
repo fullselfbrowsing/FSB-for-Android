@@ -165,7 +165,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val client = bridge
         val pending = PendingPair.take(filesDir)
         if (pending != null) {
-            beginPair(pending)
+            beginPair(pending.token, pending.dial, pending.purpose)
         } else if (client.reconnectAuth().ok) {
             val store = TokenStore(filesDir)
             val id = store.readDeviceId()

@@ -34,6 +34,17 @@ class BridgeClientTest {
     }
 
     @Test
+    fun aPendingRelayPairKeepsTheDial() {
+        val dir = Files.createTempDirectory("fsb-pending").toFile()
+        PendingPair.save(dir, "token-1", "wss://fsb-server.fly.dev/device", "fsb-device-relay", "agent.example")
+        val taken = PendingPair.take(dir)
+        assertEquals("wss://fsb-server.fly.dev/device", taken?.dial)
+        assertEquals("fsb-device-relay", taken?.purpose)
+        assertEquals("agent.example", taken?.displayName)
+        assertEquals(null, PendingPair.take(dir))
+    }
+
+    @Test
     fun pairAndAuthFramesStayOnTheEnvelope() {
         val pair = BridgeClient.pairFrame("one-time")
         assertEquals("device:pair", pair.type)

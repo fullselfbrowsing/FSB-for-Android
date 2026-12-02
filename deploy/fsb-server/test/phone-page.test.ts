@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { startHarness } from '../src/harness.ts';
+import { noteConsentedClient } from '../src/oauth.ts';
 
 process.env.FSB_OIDC_COOKIE_KEYS = 'test-cookie-key-not-committed';
 
 describe('connected agents page', { concurrency: false }, () => {
   test('GET /phone lists a binding and revoke closes the socket', async () => {
+    noteConsentedClient('https://agent.example/oauth-client');
     const harness = await startHarness();
     try {
       const token = 'mcp-access-token-not-on-the-page';

@@ -119,7 +119,7 @@ function attach(binding: Binding, socket: DeviceSocket): void {
   socket.on('close', () => disconnect(binding.deviceId));
 }
 
-export function bindDeviceSocket(socket: DeviceSocket): void {
+export function bindDeviceSocket(socket: DeviceSocket, upgradeOrigin?: string): void {
   let settled = false;
   const reject = () => {
     settled = true;
@@ -156,7 +156,8 @@ export function bindDeviceSocket(socket: DeviceSocket): void {
       settled = true;
       const deviceId = secretToDevice.get(frame.payload.secret);
       const binding = deviceId ? bindings.get(deviceId) : undefined;
-      if (!binding || frame.payload.origin !== `fsb-device://${binding.deviceId}` || !secretsMatch(binding.secret, frame.payload.secret)) {
+      const claimed = typeof frame.payload.origin === 'string' ? frame.payload.origin : upgradeOrigin;
+      if (!binding || claimed !== `fsb-device://${binding.deviceId}` || !secretsMatch(binding.secret, frame.payload.secret)) {
         reject();
         return;
       }

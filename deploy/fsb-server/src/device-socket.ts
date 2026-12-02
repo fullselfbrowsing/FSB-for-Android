@@ -14,7 +14,9 @@ export function acceptDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
       return;
     }
   }
+  const header = req.headers.origin;
+  const origin = Array.isArray(header) ? header[0] : header;
   sockets.handleUpgrade(req, socket, head, (ws) => {
-    bindDeviceSocket(ws);
+    bindDeviceSocket(ws, typeof origin === 'string' ? origin : undefined);
   });
 }
