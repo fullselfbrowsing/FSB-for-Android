@@ -14,6 +14,8 @@ import { registerVaultTools } from './tools/vault.js';
 import { registerCapabilityTools } from './tools/capabilities.js';
 import { registerResources } from './resources/index.js';
 import { registerPrompts } from './prompts/index.js';
+import { isPhoneAdvertised } from './phone/tool-surface.js';
+import { setPhoneWording } from './phone/wording.js';
 
 export type FSBRuntime = {
   server: McpServer;
@@ -26,6 +28,7 @@ type RuntimeOptions = {
   bridge?: WebSocketBridge;
   queue?: TaskQueue;
   agentScope?: AgentScope;
+  phone?: boolean;
 };
 
 export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
@@ -33,6 +36,14 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   const queue = options.queue ?? new TaskQueue();
   const agentScope = options.agentScope ?? new AgentScope();
   const server = createServer();
+  setPhoneWording(options.phone === true);
+  if (options.phone === true) {
+    const original = server.tool.bind(server);
+    server.tool = ((name: string, ...args: unknown[]) => {
+      if (!isPhoneAdvertised(name)) return undefined;
+      return original(name, ...(args as []));
+    }) as typeof server.tool;
+  }
 
   if (typeof agentScope.setClientInfoSupplier === 'function') {
     agentScope.setClientInfoSupplier(() => server.server.getClientVersion?.() ?? null);

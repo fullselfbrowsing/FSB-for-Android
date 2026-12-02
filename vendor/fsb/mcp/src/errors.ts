@@ -1,4 +1,5 @@
 import { FSB_EXTENSION_BRIDGE_URL } from './version.js';
+import { phoneDisconnectedWording, phoneWordingEnabled } from './phone/wording.js';
 
 export const FSB_ERROR_MESSAGES: Record<string, string> = {
   'extension_not_connected':
@@ -235,6 +236,13 @@ function buildLayeredDetail(
         nextAction: 'Open the FSB extension settings, choose a provider and model, then retry.',
       };
     case 'extension_not_connected':
+      if (phoneWordingEnabled()) {
+        return {
+          detected: LAYER_LABELS.bridge,
+          why: phoneDisconnectedWording('extension_not_connected').text,
+          nextAction: 'Reconnect the phone socket, then retry.',
+        };
+      }
       if (isBridgeOwnershipError(fsbResult, errorMsg)) {
         return {
           detected: LAYER_LABELS.bridge,

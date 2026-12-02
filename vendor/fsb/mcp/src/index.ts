@@ -392,8 +392,8 @@ function printSetup(): void {
   console.log(lines.join('\n'));
 }
 
-async function runStdioServer(): Promise<void> {
-  const runtime = createRuntime();
+async function runStdioServer(flags: Record<string, FlagValue> = {}): Promise<void> {
+  const runtime = createRuntime({ phone: flags.phone === true });
   const transport = new StdioServerTransport();
   await runtime.server.connect(transport);
 
@@ -569,7 +569,7 @@ async function main(): Promise<void> {
 
   switch (command) {
     case 'stdio':
-      await runStdioServer();
+      await runStdioServer(flags);
       return;
     case 'serve':
     case 'http':
