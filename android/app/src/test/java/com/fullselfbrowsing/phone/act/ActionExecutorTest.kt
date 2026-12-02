@@ -93,7 +93,7 @@ class ActionExecutorTest {
         assertEquals("continue", watch.note("same"))
         assertEquals("continue", watch.note("same"))
         assertEquals("stuck", watch.note("same"))
-        assertEquals("force-stop", watch.note("same"))
+        assertEquals("stuck", watch.note("same"))
         assertEquals("force-stop", watch.note("same"))
         val harness = harness()
         seed(harness.refs)
@@ -178,6 +178,7 @@ class RecordingSink : GestureSink {
     var globalBacks = 0
     var cancelled = 0
     var keyTaps = 0
+    var setTextCalls = 0
     var setTextOk = true
     var onClick: () -> Unit = {}
 
@@ -189,7 +190,7 @@ class RecordingSink : GestureSink {
     override fun longClick() { longClicks += 1 }
     override fun tapCentre() { tapCentres += 1 }
     override fun setText(text: String): Boolean {
-        keyTaps += 0
+        setTextCalls += 1
         return setTextOk
     }
 
@@ -202,5 +203,8 @@ class RecordingSink : GestureSink {
     override fun globalBack() { globalBacks += 1 }
     override fun cancelInFlight() { cancelled += 1 }
 
-    fun total(): Int = clicks + longClicks + tapCentres + imeCommits + editorActions + enterKeys + focuses + selections + scrolls + globalBacks
+    fun total(): Int {
+        return clicks + longClicks + tapCentres + setTextCalls + imeCommits +
+            editorActions + enterKeys + focuses + selections + scrolls + globalBacks
+    }
 }

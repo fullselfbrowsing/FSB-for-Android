@@ -15,6 +15,7 @@ import { registerCapabilityTools } from './tools/capabilities.js';
 import { registerResources } from './resources/index.js';
 import { registerPrompts } from './prompts/index.js';
 import { isPhoneAdvertised } from './phone/tool-surface.js';
+import { registerBackTool } from './phone/back-tool.js';
 import { setPhoneWording } from './phone/wording.js';
 
 export type FSBRuntime = {
@@ -52,6 +53,9 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
     agentScope.setClientInventorySupplier(() => detectMcpClientInventory());
   }
 
+  if (options.phone === true) {
+    registerBackTool(server, bridge, queue, agentScope);
+  }
   registerTriggerTools(server, bridge, queue, agentScope);
   registerManualTools(server, bridge, queue, agentScope);
   registerReadOnlyTools(server, bridge, queue, agentScope);

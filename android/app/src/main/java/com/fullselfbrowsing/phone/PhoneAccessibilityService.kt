@@ -5,13 +5,16 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.media.session.MediaSession
 import android.os.Build
-import android.view.accessibility.AccessibilityEvent
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
 import com.fullselfbrowsing.phone.indicator.AgentNotifier
 import com.fullselfbrowsing.phone.indicator.KillSwitch
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
+import android.view.accessibility.AccessibilityEvent
+import com.fullselfbrowsing.phone.act.GestureSink
+import com.fullselfbrowsing.phone.act.PlatformGestureSink
 import com.fullselfbrowsing.phone.indicator.VolumeChord
+import com.fullselfbrowsing.phone.safety.PauseLatch
 import com.fullselfbrowsing.phone.bridge.BridgeClient
 import com.fullselfbrowsing.phone.bridge.HandleResult
 import com.fullselfbrowsing.phone.bridge.TokenStore
@@ -23,6 +26,8 @@ import com.fullselfbrowsing.phone.safety.SafetySupervisor
 
 class PhoneAccessibilityService : AccessibilityService() {
     val badge = OverlayBadge()
+    val gestureSink: GestureSink = PlatformGestureSink(this)
+    val pauseLatch = PauseLatch()
     val bridge: BridgeClient by lazy {
         BridgeClient(TokenStore(filesDir), SafetySupervisor()).also { client ->
             client.snapshotProvider = { projectSnapshot() }
@@ -63,7 +68,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         return START_STICKY
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val type = event?.eventType ?: return
+        if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+            PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
+        }
+    }
 
     override fun onInterrupt() = Unit
 
@@ -116,5 +126,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     companion object {
         var active: PhoneAccessibilityService? = null
             private set
+    }
+}
+
+object PhoneEventWiring {
+    fun onAccessibilityEvent(eventType: Int, sink: GestureSink, latch: PauseLatch) {
+        if (eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+            sink.cancelInFlight()
+            latch.trip()
+        }
     }
 }
