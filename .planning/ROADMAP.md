@@ -37,7 +37,11 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
   2. Any grammar change is written in MEASUREMENTS.md before Phase 2 freezes tool-result fixtures and before Phase 3 commits the projector.
   3. The spike does not declare isAccessibilityTool and is not the product; it may be ugly.
   4. The repo-boundary check starts here and is re-checked in Phase 2, where TS-REPO is mapped: this phase does not push or open a pull request against fullselfbrowsing/FSB.
-**Plans**: TBD
+**Plans:** 1 plan
+
+Plans:
+- [ ] 01-01-PLAN.md — Throwaway spike harness: fixture serializer, ugly local page, measurement table, and import check
+
 **Research:** skip — the spike is the research. Do not give it a product architecture.
 
 TS-REPO maps to Phase 2 only. The boundary check starts in this phase and is re-checked later. The spike stays off the install path.
@@ -163,7 +167,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Measurement spike | 0/TBD | Not started | - |
+| 1. Measurement spike | 0/1 | Planned | - |
 | 2. Hub seam | 0/TBD | Not started | - |
 | 3. Nearby phone | 0/TBD | Not started | - |
 | 4. Remote phone | 0/TBD | Not started | - |
