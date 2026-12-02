@@ -1,0 +1,178 @@
+package com.fullselfbrowsing.phone.act
+
+import com.fullselfbrowsing.phone.indicator.OverlayBadge
+import com.fullselfbrowsing.phone.project.RefTable
+import com.fullselfbrowsing.phone.project.UiNode
+import com.fullselfbrowsing.phone.safety.SafetySupervisor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdaptedToolsTest {
+    @Test
+    fun coordinateFramesUseHubFieldsAndDropModifiers() {
+        val harness = harness()
+        harness.executor.execute(frame("cdpClickAt", """{"x":12,"y":18}"""))
+        assertEquals(1, harness.sink.strokes)
+        assertEquals(12, harness.sink.lastX)
+        val drag = harness.executor.execute(frame("cdpDrag", """{"startX":1,"startY":2,"endX":3,"endY":4}"""))
+        assertTrue(drag.success)
+        assertEquals(1, harness.sink.lastStartX)
+        harness.executor.execute(frame("cdpScrollAt", """{"x":1,"y":2,"deltaX":3,"deltaY":-4}"""))
+        assertEquals(-4, harness.sink.lastDeltaY)
+        val doubled = harness.executor.execute(frame("cdpDoubleClickAt", """{"x":5,"y":6,"ctrl":false,"shift":false,"alt":false}"""))
+        assertTrue(doubled.success)
+        val dropped = harness.executor.execute(frame("cdpDoubleClickAt", """{"x":5,"y":6,"ctrl":true}"""))
+        assertEquals("dropped_modifier", dropped.errorCode)
+        val key = harness.executor.execute(frame("keyPress", """{"key":"enter","ctrlKey":true}"""))
+        assertEquals("dropped_modifier", key.errorCode)
+        assertEquals(0, harness.sink.keyTaps)
+        val snake = harness.executor.execute(frame("click_at", """{"ref":"e1"}"""))
+        assertEquals(1, harness.sink.strokes)
+        assertFalse(snake.success)
+    }
+
+    @Test
+    fun variableSpeedUsesContinueStrokeAndRespectsCaps() {
+        val harness = harness()
+        val moved = harness.executor.execute(frame("cdpDragVariableSpeed", """{"startX":1,"startY":1,"endX":9,"endY":9,"steps":4,"minDelayMs":10,"maxDelayMs":20}"""))
+        assertTrue(moved.success)
+        assertEquals(1, harness.sink.continued)
+        val capped = harness.executor.execute(frame("cdpDragVariableSpeed", """{"startX":1,"startY":1,"endX":2,"endY":2,"steps":21,"minDelayMs":1,"maxDelayMs":2}"""))
+        assertEquals("stroke_cap", capped.errorCode)
+        assertEquals(1, harness.sink.continued)
+    }
+
+    @Test
+    fun openGatePerformsNoStroke() {
+        val harness = harness()
+        harness.supervisor.gate.open("click")
+        harness.badge.setActing()
+        val frozen = harness.executor.execute(frame("cdpClickAt", """{"x":1,"y":1}"""))
+        assertEquals("confirmation_pending", frozen.errorCode)
+        assertEquals(0, harness.sink.strokes)
+        assertNotEquals("ff6600", harness.badge.currentHex())
+    }
+
+    @Test
+    fun navigateRefusesKidsAndCloseTabGoesHome() {
+        val harness = harness()
+        for (url in listOf(
+            "com.android.permissioncontroller",
+            "com.google.android.youtube.kids",
+            "com.google.android.apps.kids.familylink",
+        )) {
+            val result = harness.executor.execute(frame("navigate", """{"url":"$url"}"""))
+            assertEquals("no_go", result.errorCode)
+        }
+        assertEquals(0, harness.sink.launches)
+        seed(harness.refs)
+        val dropped = harness.executor.execute(frame("dragdrop", """{"sourceRef":"e1","targetRef":"e2"}"""))
+        assertTrue(dropped.success)
+        assertEquals("e1", harness.sink.sourceRef)
+        val closed = harness.executor.execute(frame("close_tab", "{}"))
+        assertEquals(1, harness.sink.homes)
+        assertFalse(closed.status?.contains("force-stop") == true)
+        val tabs = harness.executor.handle("""{"id":"1","type":"mcp:get-tabs","payload":{}}""")
+        assertTrue(tabs.success)
+        assertTrue(tabs.status?.contains("MAIN") == true)
+        assertTrue(tabs.status?.contains("LAUNCHER") == true)
+    }
+
+    private fun frame(tool: String, params: String): String {
+        return """{"id":"1","type":"mcp:execute-action","payload":{"tool":"$tool","params":$params}}"""
+    }
+
+    private fun seed(refs: RefTable) {
+        refs.assign(UiNode(windowId = 1, resourceId = "a", className = "android.widget.Button", text = "A"))
+        refs.assign(UiNode(windowId = 1, resourceId = "b", className = "android.widget.Button", text = "B"))
+    }
+
+    private fun harness(): AdaptedHarness {
+        val sink = AdaptedSink()
+        val refs = RefTable()
+        val badge = OverlayBadge()
+        val supervisor = SafetySupervisor()
+        val catalog = AppCatalog(
+            listOf(Launchable("com.example.mail", "Mail")),
+        )
+        val executor = ActionExecutor(
+            supervisor = supervisor,
+            sink = sink,
+            refs = refs,
+            badge = badge,
+            sdk = 33,
+            tree = { "tree" },
+            catalog = catalog,
+        )
+        return AdaptedHarness(sink, refs, badge, supervisor, executor)
+    }
+}
+
+class AdaptedHarness(
+    val sink: AdaptedSink,
+    val refs: RefTable,
+    val badge: OverlayBadge,
+    val supervisor: SafetySupervisor,
+    val executor: ActionExecutor,
+)
+
+class AdaptedSink : GestureSink {
+    var strokes = 0
+    var continued = 0
+    var launches = 0
+    var homes = 0
+    var keyTaps = 0
+    var lastX = 0
+    var lastStartX = 0
+    var lastDeltaY = 0
+    var sourceRef = ""
+    var targetRef = ""
+
+    override fun click() = Unit
+    override fun longClick() = Unit
+    override fun tapCentre() = Unit
+    override fun setText(text: String) = true
+    override fun imeCommit(text: String) = Unit
+    override fun editorAction() = Unit
+    override fun enterKey() = Unit
+    override fun focus() = Unit
+    override fun setSelection(start: Int, end: Int) = Unit
+    override fun scroll(forward: Boolean) = Unit
+    override fun globalBack() = Unit
+    override fun cancelInFlight() = Unit
+    override fun stroke(x: Int, y: Int, durationMs: Long) {
+        strokes += 1
+        lastX = x
+    }
+
+    override fun drag(startX: Int, startY: Int, endX: Int, endY: Int) {
+        strokes += 1
+        lastStartX = startX
+    }
+
+    override fun scrollAt(x: Int, y: Int, deltaX: Int, deltaY: Int) {
+        strokes += 1
+        lastDeltaY = deltaY
+    }
+
+    override fun continueStroke(steps: Int) {
+        continued += 1
+    }
+
+    override fun home() {
+        homes += 1
+    }
+
+    override fun launch(packageName: String) {
+        launches += 1
+    }
+
+    override fun dragRefs(source: String, target: String) {
+        sourceRef = source
+        targetRef = target
+        strokes += 1
+    }
+}
