@@ -9,9 +9,13 @@ data class Launchable(
 )
 
 class AppCatalog(
-    private val activities: List<Launchable> = emptyList(),
+    private var activities: List<Launchable> = emptyList(),
 ) {
     fun list(): List<Launchable> = activities
+
+    fun refresh(packageManager: PackageManager) {
+        activities = query(packageManager)
+    }
 
     fun query(packageManager: PackageManager): List<Launchable> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

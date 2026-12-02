@@ -3,9 +3,17 @@ package com.fullselfbrowsing.phone.act
 import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
 import com.fullselfbrowsing.phone.project.RefTable
+import com.fullselfbrowsing.phone.safety.MaskNode
 import com.fullselfbrowsing.phone.safety.NoGoList
 import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
+import com.fullselfbrowsing.phone.safety.TypedSecrets
+
+class ActionEnvironment(
+    val locked: Boolean = false,
+    val pairingLost: Boolean = false,
+    val packageName: String? = null,
+)
 
 class ActionExecutor(
     private val supervisor: SafetySupervisor,
@@ -15,6 +23,11 @@ class ActionExecutor(
     private val sdk: Int,
     private val tree: () -> String,
     private val catalog: AppCatalog = AppCatalog(emptyList()),
+    private val nodeLookup: (String?) -> MaskNode? = { null },
+    private val packageLookup: (String?) -> String? = { null },
+    private val environment: () -> ActionEnvironment = { ActionEnvironment() },
+    private val secrets: TypedSecrets = TypedSecrets(),
+    private val clock: SettleClock = InstantSettle(),
 ) {
     val logSink = StringBuilder()
     private var watch = StuckWatch()
@@ -23,14 +36,30 @@ class ActionExecutor(
     fun execute(raw: String): ActionResult {
         val tool = EnvelopeCodec.field(raw, "tool") ?: ""
         val ref = EnvelopeCodec.field(raw, "ref")
-        val decision = supervisor.decide(PhoneAction(tool = tool, frameType = "mcp:execute-action"))
-        if (!decision.success) {
-            badge.clearActing()
-            return ActionResult(success = false, errorCode = decision.code, tool = tool)
-        }
         if (needsRef(tool) && refs.resolve(ref ?: "") == "refStale") {
             badge.clearActing()
             return ActionResult(success = false, errorCode = "refStale", tool = tool)
+        }
+        val looked = nodeLookup(ref)
+        val env = environment()
+        val packageName = packageLookup(ref) ?: env.packageName
+        val decision = supervisor.decide(
+            PhoneAction(
+                tool = tool,
+                frameType = "mcp:execute-action",
+                packageName = packageName,
+                nodeLabel = looked?.text?.ifBlank { looked.contentDescription },
+                node = looked,
+                params = mapOf(
+                    "text" to (EnvelopeCodec.field(raw, "text") ?: ""),
+                    "locked" to env.locked,
+                    "pairingLost" to env.pairingLost,
+                ),
+            ),
+        )
+        if (!decision.success) {
+            badge.clearActing()
+            return ActionResult(success = false, errorCode = decision.code, tool = tool)
         }
         val watchKey = tool + "|" + (EnvelopeCodec.field(raw, "url") ?: "")
         if (watchKey != lastTool) {
@@ -44,8 +73,9 @@ class ActionExecutor(
         }
         badge.setActing()
         val before = tree()
+        sink.arm(ref, number(raw, "x"), number(raw, "y"))
         val dispatched = dispatch(tool, raw)
-        val after = tree()
+        val after = SettledWait(tree, clock).await(before)
         badge.clearActing()
         val report = Verifier.diff(before, after)
         logSink.append("tool=").append(tool)
@@ -117,7 +147,15 @@ class ActionExecutor(
                 if (steps > 20 || delay > 60_000L) {
                     return ActionResult(success = false, errorCode = "stroke_cap", tool = tool)
                 }
+                sink.armDrag(
+                    number(raw, "startX"),
+                    number(raw, "startY"),
+                    number(raw, "endX"),
+                    number(raw, "endY"),
+                    steps,
+                )
                 sink.continueStroke(steps)
+                if (!sink.performed()) return ActionResult(success = false, errorCode = "not-ready", tool = tool)
                 ok(tool)
             }
             "dragdrop" -> {
@@ -133,7 +171,11 @@ class ActionExecutor(
                 if (flag(raw, "ctrlKey") || flag(raw, "shiftKey") || flag(raw, "altKey")) {
                     return ActionResult(success = false, errorCode = "dropped_modifier", tool = tool)
                 }
-                ok(tool, status = EnvelopeCodec.field(raw, "key") ?: "")
+                val name = EnvelopeCodec.field(raw, "key") ?: ""
+                if (!sink.key(name)) {
+                    return ActionResult(success = false, errorCode = "key_unavailable", tool = tool)
+                }
+                ok(tool, status = name)
             }
             "rightClick", "selectOption" -> {
                 sink.click()
@@ -158,6 +200,7 @@ class ActionExecutor(
     }
 
     private fun writeText(tool: String, text: String): ActionResult {
+        secrets.remember(text)
         if (sink.setText(text)) return ok(tool)
         if (sdk >= 33) {
             sink.imeCommit(text)

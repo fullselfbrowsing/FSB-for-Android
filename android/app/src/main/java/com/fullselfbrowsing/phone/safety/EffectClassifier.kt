@@ -12,15 +12,28 @@ enum class Effect {
 }
 
 object EffectClassifier {
+    private val word = Regex(
+        "\\b(send|pay|purchase|buy|delete|install|permission|confirm|allow|transfer|checkout)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun classify(label: String?, tool: String): Effect {
-        val text = (label ?: "").lowercase()
-        if (text.contains("unsure") || tool == "unsure") return Effect.Unsure
-        if (text.contains("send")) return Effect.Send
-        if (text.contains("pay") || text.contains("purchase") || text.contains("buy")) return Effect.Purchase
-        if (text.contains("delete") || text.contains("remove account")) return Effect.Delete
-        if (text.contains("password") || text.contains("account")) return Effect.AccountChange
-        if (tool == "install" || text.contains("install")) return Effect.Install
-        if (text.contains("permission")) return Effect.PermissionGrant
-        return Effect.Ordinary
+        val text = label ?: ""
+        if (text.contains("unsure", ignoreCase = true) || tool == "unsure") return Effect.Unsure
+        if (text.contains("place order", ignoreCase = true)) return Effect.Purchase
+        if (text.contains("remove account", ignoreCase = true)) return Effect.Delete
+        if (tool == "install" || text.contains("install", ignoreCase = true)) return Effect.Install
+        if (!word.containsMatchIn(text) && !text.contains("password", ignoreCase = true) && !text.contains("account", ignoreCase = true)) {
+            return Effect.Ordinary
+        }
+        val lower = text.lowercase()
+        return when {
+            lower.contains("send") -> Effect.Send
+            lower.contains("pay") || lower.contains("purchase") || lower.contains("buy") || lower.contains("checkout") -> Effect.Purchase
+            lower.contains("delete") -> Effect.Delete
+            lower.contains("permission") -> Effect.PermissionGrant
+            lower.contains("confirm") || lower.contains("allow") || lower.contains("transfer") -> Effect.Unsure
+            else -> Effect.AccountChange
+        }
     }
 }

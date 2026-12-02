@@ -2,41 +2,246 @@ package com.fullselfbrowsing.phone.act
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Path
-import android.view.Display
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.fullselfbrowsing.phone.safety.NoGoList
 
 class PlatformGestureSink(
     private val service: AccessibilityService,
 ) : GestureSink {
-    override fun click() = Unit
-    override fun longClick() = Unit
-    override fun tapCentre() = Unit
-    override fun setText(text: String): Boolean = false
-    override fun imeCommit(text: String) = Unit
-    override fun editorAction() = Unit
-    override fun enterKey() = Unit
-    override fun focus() = Unit
-    override fun setSelection(start: Int, end: Int) = Unit
-    override fun scroll(forward: Boolean) = Unit
+    var performOn: (String?, (AccessibilityNodeInfo) -> Boolean) -> Boolean = { _, _ -> false }
+    var boundsOf: (String) -> android.graphics.Rect? = { null }
+    private var armedRef: String? = null
+    private var armedX = 0
+    private var armedY = 0
+    private var dragStartX = 0
+    private var dragStartY = 0
+    private var dragEndX = 0
+    private var dragEndY = 0
+    private var dragSteps = 1
+    private var didPerform = false
+    private var generation = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    override fun globalBack() {
-        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+    override fun arm(ref: String?, x: Int, y: Int) {
+        armedRef = ref
+        armedX = x
+        armedY = y
     }
 
-    override fun cancelInFlight() = Unit
+    override fun armDrag(startX: Int, startY: Int, endX: Int, endY: Int, steps: Int) {
+        dragStartX = startX
+        dragStartY = startY
+        dragEndX = endX
+        dragEndY = endY
+        dragSteps = steps
+    }
 
-    fun perform(node: AccessibilityNodeInfo): Boolean {
-        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    override fun performed(): Boolean = didPerform
+
+    override fun click() {
+        didPerform = performOn(armedRef) { node ->
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK) || tap(node)
+        }
+    }
+
+    override fun longClick() {
+        didPerform = performOn(armedRef) { node ->
+            node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) || hold(node)
+        }
+        if (!didPerform && (armedX != 0 || armedY != 0)) {
+            didPerform = dispatchTap(armedX, armedY, 400)
+        }
+    }
+
+    override fun tapCentre() {
+        didPerform = performOn(armedRef) { node -> tap(node) }
+        if (!didPerform && (armedX != 0 || armedY != 0)) {
+            didPerform = dispatchTap(armedX, armedY, 40)
+        }
+    }
+
+    override fun setText(text: String): Boolean {
+        didPerform = performOn(armedRef) { node ->
+            val args = Bundle()
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }
+        return didPerform
+    }
+
+    override fun imeCommit(text: String) {
+        didPerform = commitIme(text)
+    }
+
+    override fun editorAction() {
+        didPerform = performOn(armedRef) { node ->
+            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        if (!didPerform) didPerform = sendKey(KeyEvent.KEYCODE_ENTER)
+    }
+
+    override fun enterKey() {
+        editorAction()
+    }
+
+    override fun focus() {
+        didPerform = performOn(armedRef) { node ->
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
+                node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        }
+    }
+
+    override fun setSelection(start: Int, end: Int) {
+        didPerform = performOn(armedRef) { node ->
+            val args = Bundle()
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start)
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, end)
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+        }
+    }
+
+    override fun scroll(forward: Boolean) {
+        val action = if (forward) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        } else {
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        }
+        didPerform = performOn(armedRef) { node -> node.performAction(action) }
+    }
+
+    override fun globalBack() {
+        didPerform = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+    }
+
+    override fun cancelInFlight() {
+        generation += 1
+        didPerform = false
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    override fun stroke(x: Int, y: Int, durationMs: Long) {
+        didPerform = dispatchTap(x, y, durationMs)
+    }
+
+    override fun drag(startX: Int, startY: Int, endX: Int, endY: Int) {
+        didPerform = dragBetween(startX, startY, endX, endY)
+    }
+
+    override fun scrollAt(x: Int, y: Int, deltaX: Int, deltaY: Int) {
+        didPerform = dragBetween(x, y, x + deltaX, y + deltaY)
+    }
+
+    override fun continueStroke(steps: Int) {
+        if (steps <= 0 || steps > 20) {
+            didPerform = false
+            return
+        }
+        val seen = generation
+        val slice = 50L
+        val duration = slice * steps
+        if (duration > 60_000L) {
+            didPerform = false
+            return
+        }
+        val first = Path()
+        first.moveTo(dragStartX.toFloat(), dragStartY.toFloat())
+        var stroke = GestureDescription.StrokeDescription(first, 0, slice, steps > 1)
+        for (step in 1 until steps) {
+            if (seen != generation) {
+                didPerform = false
+                return
+            }
+            val x = dragStartX + (dragEndX - dragStartX) * step / steps
+            val y = dragStartY + (dragEndY - dragStartY) * step / steps
+            val next = Path()
+            next.moveTo(x.toFloat(), y.toFloat())
+            stroke = continued(stroke, next, slice)
+        }
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        didPerform = dispatch(gesture, steps, duration)
+    }
+
+    override fun home() {
+        didPerform = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+    }
+
+    override fun launch(packageName: String) {
+        if (NoGoList.refuses(packageName)) {
+            didPerform = false
+            return
+        }
+        val intent = service.packageManager.getLaunchIntentForPackage(packageName)
+        if (intent == null) {
+            didPerform = false
+            return
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        service.startActivity(intent)
+        didPerform = true
+    }
+
+    override fun dragRefs(source: String, target: String) {
+        val from = boundsOf(source)
+        val to = boundsOf(target)
+        if (from == null || to == null) {
+            didPerform = false
+            return
+        }
+        didPerform = dragBetween(from.centerX(), from.centerY(), to.centerX(), to.centerY())
+    }
+
+    override fun key(name: String): Boolean {
+        val normalized = name.lowercase()
+        didPerform = when (normalized) {
+            "enter", "keycode_enter" -> {
+                editorAction()
+                didPerform
+            }
+            "back", "keycode_back" -> {
+                globalBack()
+                didPerform
+            }
+            "home", "keycode_home" -> {
+                home()
+                didPerform
+            }
+            "dpad_down", "dpad_right" -> performOn(armedRef) { node ->
+                node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            }
+            "dpad_up", "dpad_left" -> performOn(armedRef) { node ->
+                node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+            }
+            else -> {
+                val code = keyCode(normalized) ?: return false
+                sendKey(code)
+            }
+        }
+        return didPerform
     }
 
     fun dispatch(gesture: GestureDescription, strokes: Int, durationMs: Long): Boolean {
-        if (strokes > 20 || durationMs > 60_000L) return false
-        return service.dispatchGesture(gesture, null, null)
-    }
+        if (strokes <= 0 || strokes > 20 || durationMs > 60_000L) return false
+        val seen = generation
+        return service.dispatchGesture(
+            gesture,
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (seen != generation) didPerform = false
+                }
 
-    fun takeScreenshot(callback: AccessibilityService.TakeScreenshotCallback) {
-        service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, callback)
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (seen == generation) didPerform = false
+                }
+            },
+            mainHandler,
+        )
     }
 
     fun continued(
@@ -46,5 +251,61 @@ class PlatformGestureSink(
     ): GestureDescription.StrokeDescription {
         if (durationMs > 60_000L) return first
         return first.continueStroke(next, 0, durationMs, false)
+    }
+
+    private fun tap(node: AccessibilityNodeInfo): Boolean {
+        val rect = android.graphics.Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.width() <= 0 || rect.height() <= 0) return false
+        return dispatchTap(rect.centerX(), rect.centerY(), 50)
+    }
+
+    private fun hold(node: AccessibilityNodeInfo): Boolean {
+        val rect = android.graphics.Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.width() <= 0 || rect.height() <= 0) return false
+        return dispatchTap(rect.centerX(), rect.centerY(), 400)
+    }
+
+    private fun dispatchTap(x: Int, y: Int, durationMs: Long): Boolean {
+        if (durationMs <= 0 || durationMs > 60_000L) return false
+        val path = Path()
+        path.moveTo(x.toFloat(), y.toFloat())
+        val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
+        return dispatch(GestureDescription.Builder().addStroke(stroke).build(), 1, durationMs)
+    }
+
+    private fun dragBetween(startX: Int, startY: Int, endX: Int, endY: Int): Boolean {
+        val path = Path()
+        path.moveTo(startX.toFloat(), startY.toFloat())
+        path.lineTo(endX.toFloat(), endY.toFloat())
+        val stroke = GestureDescription.StrokeDescription(path, 0, 300)
+        return dispatch(GestureDescription.Builder().addStroke(stroke).build(), 1, 300)
+    }
+
+    private fun commitIme(text: String): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val connection = service.inputMethod?.currentInputConnection ?: return false
+        connection.commitText(text, 1, null)
+        return true
+    }
+
+    private fun sendKey(code: Int): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val connection = service.inputMethod?.currentInputConnection ?: return false
+        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        return true
+    }
+
+    private fun keyCode(name: String): Int? {
+        return when (name) {
+            "enter" -> KeyEvent.KEYCODE_ENTER
+            "del", "delete", "backspace" -> KeyEvent.KEYCODE_DEL
+            "tab" -> KeyEvent.KEYCODE_TAB
+            "space" -> KeyEvent.KEYCODE_SPACE
+            "escape", "esc" -> KeyEvent.KEYCODE_ESCAPE
+            else -> name.removePrefix("keycode_").toIntOrNull()
+        }
     }
 }

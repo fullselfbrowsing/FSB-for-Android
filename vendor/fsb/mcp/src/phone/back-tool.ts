@@ -20,10 +20,23 @@ export function registerBackTool(
     {},
     async () => {
       const payload = backActionPayload();
-      await queue.enqueue('back', async () => {
-        await sendAgentScopedBridgeMessage(bridge, agentScope, 'mcp:execute-action', payload);
-        return { success: true };
+      const result = await queue.enqueue('back', async () => {
+        return sendAgentScopedBridgeMessage(bridge, agentScope, 'mcp:execute-action', payload);
       });
+      if (result?.success !== true) {
+        const errorCode = typeof result?.errorCode === 'string'
+          ? result.errorCode
+          : typeof result?.error === 'string'
+            ? result.error
+            : 'not-ready';
+        return {
+          content: [{
+            type: 'text' as const,
+            text: JSON.stringify({ success: false, tool: 'back', errorCode }),
+          }],
+          isError: true,
+        };
+      }
       return {
         content: [{
           type: 'text' as const,

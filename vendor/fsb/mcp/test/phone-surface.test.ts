@@ -9,6 +9,7 @@ import {
   phoneDispatch,
   phoneDisconnectedWording,
 } from '../src/phone/tool-surface.js';
+import { PHONE_PROMPT_TEXT } from '../src/phone/phone-prompts.js';
 
 function registeredNames(phone: boolean): string[] {
   const runtime = createRuntime({ phone });
@@ -43,6 +44,10 @@ describe('phone surface', { concurrency: false }, () => {
       assert.equal(result.success, false);
       assert.equal(result.errorCode, 'TOOL_ABSENT');
     }
+    assert.equal('forward' in phoneDispatch('click'), true);
+    assert.equal(PHONE_PROMPT_TEXT.includes('run_task'), false);
+    assert.equal(PHONE_PROMPT_TEXT.includes('stop_task'), false);
+    assert.equal(PHONE_PROMPT_TEXT.includes('get_task_status'), false);
   });
 
   test('disconnected phone wording keeps the typed code and does not say content script', () => {

@@ -2,39 +2,114 @@ package com.fullselfbrowsing.phone
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.KeyguardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.session.MediaSession
 import android.os.Build
-import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
-import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
+import android.view.accessibility.AccessibilityEvent
+import com.fullselfbrowsing.phone.act.ActionEnvironment
+import com.fullselfbrowsing.phone.act.ActionExecutor
+import com.fullselfbrowsing.phone.act.ActionResult
+import com.fullselfbrowsing.phone.act.AppCatalog
+import com.fullselfbrowsing.phone.act.GestureSink
+import com.fullselfbrowsing.phone.act.Perception
+import com.fullselfbrowsing.phone.act.PerceptionResult
+import com.fullselfbrowsing.phone.act.PlatformGestureSink
+import com.fullselfbrowsing.phone.act.RealSettle
+import com.fullselfbrowsing.phone.act.ScreenshotGrab
+import com.fullselfbrowsing.phone.bridge.BridgeClient
+import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
+import com.fullselfbrowsing.phone.bridge.HandleResult
+import com.fullselfbrowsing.phone.bridge.PendingPair
+import com.fullselfbrowsing.phone.bridge.TokenStore
 import com.fullselfbrowsing.phone.indicator.AgentNotifier
 import com.fullselfbrowsing.phone.indicator.KillSwitch
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
-import android.view.accessibility.AccessibilityEvent
-import com.fullselfbrowsing.phone.act.GestureSink
-import com.fullselfbrowsing.phone.act.PlatformGestureSink
 import com.fullselfbrowsing.phone.indicator.VolumeChord
-import com.fullselfbrowsing.phone.safety.PauseLatch
-import com.fullselfbrowsing.phone.bridge.BridgeClient
-import com.fullselfbrowsing.phone.bridge.HandleResult
-import com.fullselfbrowsing.phone.bridge.TokenStore
 import com.fullselfbrowsing.phone.project.Fixture
+import com.fullselfbrowsing.phone.project.LiveTree
 import com.fullselfbrowsing.phone.project.Projector
 import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.project.WindowMapper
+import com.fullselfbrowsing.phone.record.SessionRecorder
+import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
+import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
+import com.fullselfbrowsing.phone.safety.ConfirmationGate
+import com.fullselfbrowsing.phone.safety.NoGoList
+import com.fullselfbrowsing.phone.safety.PauseLatch
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
+import com.fullselfbrowsing.phone.safety.TypedSecrets
+import com.fullselfbrowsing.phone.shell.ConfirmationActivity
 
 class PhoneAccessibilityService : AccessibilityService() {
     val badge = OverlayBadge()
-    val gestureSink: GestureSink = PlatformGestureSink(this)
     val pauseLatch = PauseLatch()
-    val bridge: BridgeClient by lazy {
-        BridgeClient(TokenStore(filesDir), SafetySupervisor()).also { client ->
-            client.snapshotProvider = { projectSnapshot() }
-        }
-    }
+    val supervisor = SafetySupervisor(gate = ConfirmationGate.process, latch = pauseLatch)
+    val refs = com.fullselfbrowsing.phone.project.RefTable()
+    val secrets = TypedSecrets()
+    val platformSink = PlatformGestureSink(this)
+    val gestureSink: GestureSink = platformSink
+    private val liveTree = LiveTree(this, refs)
+    private val projector = Projector(refs, secrets)
+    private val recorder = SessionRecorder(secrets)
+    private val catalog = AppCatalog(emptyList())
+    private var pendingRaw: String? = null
+    private var gateVisible = false
     private lateinit var notifier: AgentNotifier
     private var mediaSession: MediaSession? = null
+
+    val bridge: BridgeClient by lazy {
+        BridgeClient(TokenStore(filesDir), supervisor).also { client ->
+            client.snapshotProvider = { projectSnapshot() }
+            client.contextProvider = { raw -> actionContext(raw) }
+            client.actionHandler = { raw -> dispatchAction(raw) }
+            client.perceptionHandler = { raw -> dispatchPerception(raw) }
+            client.onConfirmation = { raw ->
+                pendingRaw = raw
+                showGate()
+            }
+            client.onRefusal = { code ->
+                if (code == "locked" || code == "pairing_lost" || code == "no_go" || code == "advanced_protection") {
+                    stopAgent()
+                }
+            }
+        }
+    }
+
+    val executor: ActionExecutor by lazy {
+        ActionExecutor(
+            supervisor = supervisor,
+            sink = gestureSink,
+            refs = refs,
+            badge = badge,
+            sdk = Build.VERSION.SDK_INT,
+            tree = { snapshotText() },
+            catalog = catalog,
+            nodeLookup = { ref -> liveTree.mask(ref) },
+            packageLookup = { ref -> liveTree.packageOf(ref) },
+            environment = {
+                val info = foregroundInfo()
+                ActionEnvironment(
+                    locked = locked(),
+                    pairingLost = bridge.dropped,
+                    packageName = info.packageName,
+                )
+            },
+            secrets = secrets,
+            clock = RealSettle(),
+        )
+    }
+
+    val perception: Perception by lazy {
+        Perception(
+            supervisor = supervisor,
+            fixture = Fixture(emptyList(), packageName, "Phone", ".Service"),
+            projector = projector,
+            recorder = recorder,
+            live = { currentFixture() },
+        )
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -46,8 +121,30 @@ class PhoneAccessibilityService : AccessibilityService() {
                 serviceInfo = info
             }
         }
+        platformSink.performOn = { ref, action -> liveTree.perform(ref, action) }
+        platformSink.boundsOf = { ref -> liveTree.bounds(ref) }
+        perception.captureSink = { ScreenshotGrab.grab(this) }
+        perception.beforeCapture = {
+            val info = foregroundInfo()
+            perception.packageName = info.packageName
+            perception.secure = liveTree.secureWindow()
+            perception.passwordVisible = liveTree.hasSecret()
+        }
+        supervisor.gate.onResolved = { approved ->
+            gateVisible = false
+            val raw = pendingRaw
+            pendingRaw = null
+            if (approved && raw != null) {
+                val id = EnvelopeCodec.field(raw, "id")
+                if (id != null) {
+                    val result = executor.execute(raw)
+                    bridge.sendResult(id, result.toHandle())
+                }
+            }
+        }
         notifier = AgentNotifier(this, badge)
         notifier.startBound()
+        catalog.refresh(packageManager)
         try {
             if (AdvancedProtectionProbe.enabled(this) == true) {
                 stopAgent()
@@ -57,10 +154,23 @@ class PhoneAccessibilityService : AccessibilityService() {
             stopAgent()
             return
         }
-        val chord = VolumeChord {
-            stopAgent()
-        }
+        val chord = VolumeChord { stopAgent() }
         mediaSession = chord.attach(this)
+        val client = bridge
+        val pending = PendingPair.take(filesDir)
+        if (pending != null) {
+            beginPair(pending)
+        } else if (client.reconnectAuth().ok) {
+            val store = TokenStore(filesDir)
+            val id = store.readDeviceId()
+            val secret = store.readSecret()
+            if (id != null && secret != null) client.openAuth(id, secret)
+        }
+    }
+
+    fun beginPair(token: String) {
+        if (!com.fullselfbrowsing.phone.bridge.PairingPayload.consume(token)) return
+        bridge.openPair(token)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -72,6 +182,13 @@ class PhoneAccessibilityService : AccessibilityService() {
         val type = event?.eventType ?: return
         if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
             PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
+        }
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = foregroundInfo().packageName
+            if (NoGoList.refuses(pkg)) {
+                supervisor.selfDisabled = true
+                stopAgent()
+            }
         }
     }
 
@@ -85,14 +202,29 @@ class PhoneAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    fun readWindows(): List<UiNode> {
+        val windows = getWindows()
+        return try {
+            WindowMapper.map(windows ?: emptyList())
+        } finally {
+            windows?.forEach { window -> window.recycle() }
+        }
+    }
+
     private fun projectSnapshot(): HandleResult {
+        val info = foregroundInfo()
+        if (NoGoList.refuses(info.packageName)) {
+            return HandleResult(success = false, errorCode = "no_go")
+        }
         val nodes = readWindows()
-        val result = Projector().project(
+        refs.publish(nodes)
+        val result = projector.project(
             Fixture(
                 nodes = nodes,
-                packageName = packageName,
-                appLabel = "Phone",
-                activity = ".Service",
+                packageName = info.packageName,
+                appLabel = info.label,
+                activity = info.activity,
+                windowId = info.windowId,
             ),
         )
         return HandleResult(
@@ -108,12 +240,77 @@ class PhoneAccessibilityService : AccessibilityService() {
         )
     }
 
-    fun readWindows(): List<UiNode> {
-        val windows = getWindows()
-        return try {
-            WindowMapper.map(windows ?: emptyList())
+    private fun snapshotText(): String {
+        return projectSnapshot().payload["snapshot"]?.toString() ?: ""
+    }
+
+    private fun currentFixture(): Fixture {
+        val info = foregroundInfo()
+        val nodes = readWindows()
+        refs.publish(nodes)
+        return Fixture(
+            nodes = nodes,
+            packageName = info.packageName,
+            appLabel = info.label,
+            activity = info.activity,
+            windowId = info.windowId,
+        )
+    }
+
+    private fun dispatchAction(raw: String): HandleResult {
+        val tool = EnvelopeCodec.field(raw, "tool")
+        if (tool == "getText" || tool == "getAttribute") return perception.handle(raw).toHandle()
+        return executor.execute(raw).toHandle()
+    }
+
+    private fun dispatchPerception(raw: String): HandleResult {
+        val type = EnvelopeCodec.field(raw, "type")
+        if (type == "mcp:get-tabs") return executor.handle(raw).toHandle()
+        return perception.handle(raw).toHandle()
+    }
+
+    private fun actionContext(raw: String): com.fullselfbrowsing.phone.bridge.ActionContext {
+        val ref = EnvelopeCodec.field(raw, "ref")
+        val node = liveTree.mask(ref)
+        val info = foregroundInfo()
+        return com.fullselfbrowsing.phone.bridge.ActionContext(
+            packageName = liveTree.packageOf(ref) ?: info.packageName,
+            nodeLabel = node?.text?.ifBlank { node.contentDescription },
+            node = node,
+            locked = locked(),
+            pairingLost = bridge.dropped,
+        )
+    }
+
+    private fun showGate() {
+        if (gateVisible) return
+        gateVisible = true
+        val intent = Intent(this, ConfirmationActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+    }
+
+    private fun locked(): Boolean {
+        val manager = getSystemService(KeyguardManager::class.java) ?: return false
+        return manager.isKeyguardLocked
+    }
+
+    private fun foregroundInfo(): Foreground {
+        val windows = getWindows() ?: return Foreground(packageName, "Phone", ".Service", 0)
+        try {
+            val active = windows.firstOrNull { it.isActive } ?: windows.firstOrNull()
+            val root = active?.root
+            val pkg = root?.packageName?.toString()?.takeIf { it.isNotEmpty() } ?: packageName
+            val activity = root?.className?.toString()?.substringAfterLast('.')?.let { ".$it" } ?: ".Unknown"
+            val label = try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+            } catch (_: PackageManager.NameNotFoundException) {
+                pkg
+            }
+            root?.recycle()
+            return Foreground(pkg, label, activity, active?.id ?: 0)
         } finally {
-            windows?.forEach { window -> window.recycle() }
+            windows.forEach { window -> window.recycle() }
         }
     }
 
@@ -136,4 +333,38 @@ object PhoneEventWiring {
             latch.trip()
         }
     }
+}
+
+private class Foreground(
+    val packageName: String,
+    val label: String,
+    val activity: String,
+    val windowId: Int,
+)
+
+private fun ActionResult.toHandle(): HandleResult {
+    return HandleResult(
+        success = success,
+        errorCode = errorCode,
+        payload = mapOf(
+            "tool" to tool,
+            "status" to status,
+            "hadEffect" to hadEffect,
+            "errorCode" to errorCode,
+        ),
+    )
+}
+
+private fun PerceptionResult.toHandle(): HandleResult {
+    return HandleResult(
+        success = success,
+        errorCode = errorCode,
+        payload = mapOf(
+            "status" to status,
+            "text" to text,
+            "image" to image,
+            "mimeType" to mimeType,
+            "elementCount" to elementCount,
+        ),
+    )
 }

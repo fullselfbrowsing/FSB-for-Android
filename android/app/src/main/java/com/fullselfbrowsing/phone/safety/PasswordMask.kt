@@ -1,5 +1,7 @@
 package com.fullselfbrowsing.phone.safety
 
+import com.fullselfbrowsing.phone.project.UiNode
+
 data class MaskNode(
     val text: String,
     val hint: String = "",
@@ -9,7 +11,8 @@ data class MaskNode(
 )
 
 object PasswordMask {
-    private val otp = Regex("otp|one-time|verification code", RegexOption.IGNORE_CASE)
+    private val otp = Regex("otp|one-time|one time|verification code|\\bpin\\b", RegexOption.IGNORE_CASE)
+    private val digits = Regex("^\\d{4,8}$")
 
     fun matchesOtp(node: MaskNode): Boolean {
         return listOf(node.text, node.hint, node.contentDescription).any { otp.containsMatchIn(it) }
@@ -23,6 +26,29 @@ object PasswordMask {
             contentDescription = mask(node.contentDescription),
             kept = true,
         )
+    }
+
+    fun maskNode(node: UiNode, secrets: TypedSecrets, otpContext: Boolean): MaskNode {
+        val digitBesideCode = otpContext && digits.matches(node.text)
+        val typed = secrets.contains(node.text)
+        return maskBeforeAppend(
+            MaskNode(
+                text = node.text,
+                hint = node.hint,
+                contentDescription = node.contentDescription,
+                password = node.password || digitBesideCode || typed,
+            ),
+        )
+    }
+
+    fun redactForLog(value: String, password: Boolean = false, secrets: Set<String> = emptySet()): String {
+        if (value.isEmpty()) return value
+        if (password || secrets.contains(value) || matchesOtp(MaskNode(text = value))) return mask(value)
+        var out = value
+        for (secret in secrets) {
+            if (secret.length >= 4 && out.contains(secret)) out = out.replace(secret, "••••")
+        }
+        return out
     }
 
     private fun mask(value: String): String = if (value.isEmpty()) value else "••••"

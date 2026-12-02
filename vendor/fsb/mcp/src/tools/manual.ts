@@ -13,6 +13,7 @@ import {
 } from './schema-bridge.js';
 import { isAllowedMcpVisualClientLabel, getAllowedMcpVisualClientLabels, normalizeMcpVisualClientLabel } from './visual-session.js';
 import { normalizeRefSelector } from '../phone/ref-selector.js';
+import { isPhoneAdvertised } from '../phone/tool-surface.js';
 
 type ToolCallResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 
@@ -149,6 +150,7 @@ type VisualSessionSidecar = {
 
 type ManualToolOptions = {
   screenshotAttestor?: ManagedScreenshotAttestor;
+  phone?: boolean;
 };
 
 function buildVisualSessionSidecar(params: Record<string, unknown>): VisualSessionSidecar {
@@ -255,6 +257,7 @@ export function registerManualTools(
   options?: ManualToolOptions,
 ): void {
   const screenshotAttestor = options?.screenshotAttestor ?? screenshotStore;
+  const phoneSurface = options?.phone === true;
   // Filter to non-read-only tools from canonical registry
   const manualTools = TOOL_REGISTRY.filter(isManualTool);
 
@@ -279,7 +282,9 @@ export function registerManualTools(
         // BEFORE the param transform + execAction. Rejections do not
         // proceed to queue.enqueue or sendAgentScopedBridgeMessage, so
         // no DOM mutation, no change_report, no overlay change.
-        const rejection = validateVisualSessionFields(tool.name, params);
+        const rejection = phoneSurface && isPhoneAdvertised(tool.name)
+          ? null
+          : validateVisualSessionFields(tool.name, params);
         if (rejection) return rejection;
 
         // Phase 256 Plan 02: capture the validated field bundle as a
@@ -289,7 +294,7 @@ export function registerManualTools(
         // connectionId in agent-bridge.ts buildAgentPayload), so the
         // extension-side lifecycle code (Phase 256 Plan 03) can record
         // a tick after the v0.9.60 ownership gate fires.
-        const visualSession = buildVisualSessionSidecar(params);
+        const visualSession = phoneSurface ? null : buildVisualSessionSidecar(params);
 
         const cleanedParams = stripVisualSessionFields(params);
         const finalParams = transform ? transform(cleanedParams) : cleanedParams;

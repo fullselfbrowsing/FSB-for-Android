@@ -3,8 +3,12 @@ package com.fullselfbrowsing.phone.project
 import com.fullselfbrowsing.phone.safety.DataMark
 import com.fullselfbrowsing.phone.safety.MaskNode
 import com.fullselfbrowsing.phone.safety.PasswordMask
+import com.fullselfbrowsing.phone.safety.TypedSecrets
 
-class Projector(private val refs: RefTable = RefTable()) {
+class Projector(
+    private val refs: RefTable = RefTable(),
+    private val secrets: TypedSecrets = TypedSecrets(),
+) {
     val logSink = StringBuilder()
 
     fun project(fixture: Fixture, charCap: Int = 12_000, elementCap: Int = 80): SnapshotResult {
@@ -21,7 +25,7 @@ class Projector(private val refs: RefTable = RefTable()) {
         var elements = 0
         var focused = "none"
         var scroll = "none"
-        fun walk(node: UiNode) {
+        fun walk(node: UiNode, otpContext: Boolean = false) {
             val stamped = node.copy(packageName = node.packageName.ifBlank { fixture.packageName })
             if (!WindowFilter.keep(stamped)) return
             if (stamped.scrollable) scroll = "scrollable"
@@ -30,15 +34,14 @@ class Projector(private val refs: RefTable = RefTable()) {
                 keyboard = "visible"
                 return
             }
+            val selfOtp = PasswordMask.matchesOtp(
+                MaskNode(stamped.text, stamped.hint, stamped.contentDescription),
+            )
+            val childOtp = otpContext || selfOtp || stamped.children.any { child ->
+                PasswordMask.matchesOtp(MaskNode(child.text, child.hint, child.contentDescription))
+            }
             if (elements < elementCap.coerceAtMost(250)) {
-                val masked = PasswordMask.maskBeforeAppend(
-                    MaskNode(
-                        text = stamped.text,
-                        hint = stamped.hint,
-                        contentDescription = stamped.contentDescription,
-                        password = stamped.password,
-                    ),
-                )
+                val masked = PasswordMask.maskNode(stamped, secrets, childOtp)
                 val ref = refs.assign(stamped)
                 elements += 1
                 val role = role(stamped)
@@ -46,8 +49,9 @@ class Projector(private val refs: RefTable = RefTable()) {
                 val passwordMark = if (stamped.password) " [password]" else ""
                 regions.getValue(region(stamped)).add("`$ref` $role \"$label\"$passwordMark")
             }
-            stamped.children.forEach { walk(it) }
+            stamped.children.forEach { walk(it, childOtp) }
         }
+        refs.publish(kept)
         kept.forEach { walk(it) }
         val header = buildString {
             append("# ").append(fixture.appLabel.ifBlank { fixture.packageName }).append('\n')

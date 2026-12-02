@@ -18,7 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.fullselfbrowsing.phone.PhoneAccessibilityService
 import com.fullselfbrowsing.phone.bridge.PairingPayload
+import com.fullselfbrowsing.phone.bridge.PendingPair
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
@@ -38,9 +40,15 @@ class PairScanActivity : ComponentActivity() {
 
     private fun accept(raw: String) {
         val parsed = PairingPayload.parse(raw, System.currentTimeMillis())
-        if (!parsed.ok || !PairingPayload.consume(parsed.token)) {
+        if (!parsed.ok) {
             Log.i(TAG, "Pairing QR rejected")
             return
+        }
+        val service = PhoneAccessibilityService.active
+        if (service != null) {
+            service.beginPair(parsed.token)
+        } else {
+            PendingPair.save(filesDir, parsed.token)
         }
         Log.i(TAG, "Pairing QR accepted")
     }

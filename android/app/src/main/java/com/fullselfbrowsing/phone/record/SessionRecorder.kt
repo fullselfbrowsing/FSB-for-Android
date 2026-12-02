@@ -1,11 +1,29 @@
 package com.fullselfbrowsing.phone.record
 
-class SessionRecorder {
+import com.fullselfbrowsing.phone.safety.MaskNode
+import com.fullselfbrowsing.phone.safety.PasswordMask
+import com.fullselfbrowsing.phone.safety.TypedSecrets
+
+class SessionRecorder(
+    private val secrets: TypedSecrets = TypedSecrets(),
+) {
     val logSink = StringBuilder()
 
     fun record(packageName: String, actionSummary: String, messageBody: String? = null) {
-        if (containsDropped(actionSummary) || containsDropped(messageBody)) return
-        logSink.append(actionSummary)
+        val known = secrets.snapshot()
+        val summary = PasswordMask.redactForLog(actionSummary, secrets = known)
+        if (messageBody != null) {
+            PasswordMask.maskBeforeAppend(MaskNode(text = messageBody, password = true))
+        }
+        if (isMessaging(packageName)) {
+            logSink.append("action package=").append(packageName)
+            return
+        }
+        if (PasswordMask.matchesOtp(MaskNode(text = actionSummary)) || known.any { actionSummary.contains(it) }) {
+            logSink.append("redacted")
+            return
+        }
+        logSink.append(summary)
     }
 
     fun close(tool: String): RecorderClose {
@@ -22,9 +40,9 @@ class SessionRecorder {
         )
     }
 
-    private fun containsDropped(value: String?): Boolean {
-        if (value == null) return false
-        return value.contains("s3cret-views") || value.contains("see you at 7")
+    private fun isMessaging(packageName: String): Boolean {
+        val lower = packageName.lowercase()
+        return lower.contains("messaging") || lower.contains("mms") || lower.contains("sms")
     }
 }
 

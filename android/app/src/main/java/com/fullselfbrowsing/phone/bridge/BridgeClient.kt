@@ -1,12 +1,24 @@
 package com.fullselfbrowsing.phone.bridge
 
+import com.fullselfbrowsing.phone.safety.NoGoList
 import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+
+class ActionContext(
+    val packageName: String? = null,
+    val nodeLabel: String? = null,
+    val node: com.fullselfbrowsing.phone.safety.MaskNode? = null,
+    val locked: Boolean = false,
+    val pairingLost: Boolean = false,
+)
 
 class BridgeClient(
     val store: TokenStore,
@@ -16,8 +28,24 @@ class BridgeClient(
     var supervisorSawActionBeforeResult: Boolean = false
         private set
     var snapshotProvider: (() -> HandleResult)? = null
+    var actionHandler: ((String) -> HandleResult)? = null
+    var perceptionHandler: ((String) -> HandleResult)? = null
+    var onConfirmation: ((String) -> Unit)? = null
+    var onRefusal: ((String) -> Unit)? = null
+    var contextProvider: (String) -> ActionContext = { ActionContext() }
+    var dropped: Boolean = false
+        private set
     private var lastActionId: String? = null
+    private var socket: WebSocket? = null
+    private var suppressReconnect = 0
+    private var backoffIndex = 0
+    private var pingTask: ScheduledFuture<*>? = null
     val backoffMs = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
+    private val scheduler by lazy {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "fsb-phone").apply { isDaemon = true }
+        }
+    }
 
     fun noteAction(id: String) {
         lastActionId = id
@@ -31,6 +59,8 @@ class BridgeClient(
     fun reconnectAuth(): AuthResult {
         val secret = store.readSecret() ?: return AuthResult(false)
         if (secret.isEmpty()) return AuthResult(false)
+        val expires = store.readExpiresAt()
+        if (expires != null && System.currentTimeMillis() > expires) return AuthResult(false)
         return AuthResult(true)
     }
 
@@ -40,37 +70,148 @@ class BridgeClient(
         if (tool == "get_task_status" || tool in SafetySupervisor.ABSENT_TOOLS) {
             return HandleResult(success = false, errorCode = "TOOL_ABSENT")
         }
+        if (type == "mcp:ping") {
+            return HandleResult(success = true, errorCode = null, payload = mapOf("pong" to true))
+        }
         if (type == "mcp:get-page-snapshot") {
-            supervisor.decide(PhoneAction(tool = "get_page_snapshot", frameType = type))
+            val context = contextProvider(raw)
+            val decision = supervisor.decide(
+                PhoneAction(
+                    tool = "get_page_snapshot",
+                    frameType = type,
+                    packageName = context.packageName,
+                    params = mapOf("locked" to context.locked, "pairingLost" to context.pairingLost),
+                ),
+            )
+            if (!decision.success) {
+                onRefusal?.invoke(decision.code)
+                return HandleResult(success = false, errorCode = decision.code)
+            }
+            if (context.packageName != null && NoGoList.refuses(context.packageName)) {
+                return HandleResult(success = false, errorCode = "no_go")
+            }
             return snapshotProvider?.invoke() ?: HandleResult(success = false, errorCode = "not-ready")
         }
         if (type == "mcp:execute-action") {
             supervisorSawActionBeforeResult = true
+            val context = contextProvider(raw)
             val decision = supervisor.decide(
                 PhoneAction(
                     tool = tool ?: "",
                     frameType = type,
-                    params = mapOf("confirmed" to EnvelopeCodec.field(raw, "confirmed")),
+                    packageName = context.packageName,
+                    nodeLabel = context.nodeLabel,
+                    node = context.node,
+                    params = mapOf(
+                        "confirmed" to EnvelopeCodec.field(raw, "confirmed"),
+                        "text" to EnvelopeCodec.field(raw, "text"),
+                        "locked" to context.locked,
+                        "pairingLost" to context.pairingLost,
+                    ),
                 ),
             )
-            if (!decision.success) return HandleResult(success = false, errorCode = decision.code)
+            if (!decision.success) {
+                if (decision.code == "confirmation_pending") onConfirmation?.invoke(raw)
+                onRefusal?.invoke(decision.code)
+                return HandleResult(success = false, errorCode = decision.code)
+            }
             lastActionId = EnvelopeCodec.field(raw, "id")
-            return HandleResult(success = false, errorCode = "not-ready")
+            return actionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
         }
         if (type == "mcp:task-status" || type in ROUTED) {
-            return HandleResult(success = false, errorCode = "not-ready")
+            return perceptionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
         }
         return HandleResult(success = false, errorCode = "not-ready")
     }
 
+    fun sendResult(id: String, result: HandleResult) {
+        val open = socket ?: return
+        open.send(resultJson(id, result))
+    }
+
     fun openPair(token: String): WebSocket {
         val frame = pairFrame(token)
-        return sockets.open(PairingPayload.LOOPBACK, origin = null, firstFrame = frame.json)
+        return connect(PairingPayload.LOOPBACK, origin = null, firstFrame = frame.json)
     }
 
     fun openAuth(deviceId: String, secret: String): WebSocket {
         val frame = authFrame(deviceId, secret)
-        return sockets.open(PairingPayload.LOOPBACK, origin = frame.origin, firstFrame = frame.json)
+        return connect(PairingPayload.LOOPBACK, origin = frame.origin, firstFrame = frame.json)
+    }
+
+    private fun connect(url: String, origin: String?, firstFrame: String): WebSocket {
+        stopPing()
+        val opened = sockets.open(url, origin, firstFrame, object : SocketEvents {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                accept(webSocket, text)
+            }
+
+            override fun onClosed() {
+                if (suppressReconnect > 0) {
+                    suppressReconnect -= 1
+                    return
+                }
+                scheduleReconnect()
+            }
+        })
+        socket = opened
+        dropped = false
+        backoffIndex = 0
+        startPing(opened)
+        return opened
+    }
+
+    private fun accept(webSocket: WebSocket, text: String) {
+        val type = EnvelopeCodec.field(text, "type") ?: return
+        if (type == "device:paired") {
+            val deviceId = EnvelopeCodec.field(text, "deviceId") ?: return
+            val secret = EnvelopeCodec.field(text, "secret") ?: return
+            val expires = EnvelopeCodec.field(text, "expiresAt")?.toLongOrNull() ?: return
+            store.write(secret, deviceId, expires)
+            suppressReconnect += 1
+            webSocket.close(1000, "paired")
+            openAuth(deviceId, secret)
+            return
+        }
+        if (type == "mcp:pong") return
+        val result = handle(text)
+        val id = EnvelopeCodec.field(text, "id") ?: return
+        webSocket.send(resultJson(id, result))
+    }
+
+    private fun startPing(webSocket: WebSocket) {
+        pingTask = scheduler.scheduleAtFixedRate({
+            if (webSocket !== socket) return@scheduleAtFixedRate
+            val frame = EnvelopeCodec.encode(
+                "ping-${System.currentTimeMillis()}",
+                "mcp:ping",
+                """{"ts":${System.currentTimeMillis()}}""",
+            )
+            try {
+                webSocket.send(frame)
+            } catch (_: Exception) {
+                dropped = true
+            }
+        }, PING_MS, PING_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun stopPing() {
+        pingTask?.cancel(false)
+        pingTask = null
+    }
+
+    private fun scheduleReconnect() {
+        dropped = true
+        stopPing()
+        val delay = backoffMs[backoffIndex.coerceAtMost(backoffMs.lastIndex)]
+        backoffIndex = (backoffIndex + 1).coerceAtMost(backoffMs.lastIndex)
+        reconnectPlan()
+        scheduler.schedule({
+            if (!reconnectAuth().ok) return@schedule
+            val deviceId = store.readDeviceId() ?: return@schedule
+            val secret = store.readSecret() ?: return@schedule
+            openAuth(deviceId, secret)
+        }, delay, TimeUnit.MILLISECONDS)
     }
 
     companion object {
@@ -101,6 +242,30 @@ class BridgeClient(
                 origin = "fsb-device://$deviceId",
             )
         }
+
+        fun resultJson(id: String, result: HandleResult): String {
+            val payload = buildString {
+                append("{\"success\":").append(result.success)
+                result.errorCode?.let { append(",\"errorCode\":\"").append(EnvelopeCodec.escape(it)).append('"') }
+                for ((key, value) in result.payload) {
+                    if (value == null) continue
+                    append(",\"").append(EnvelopeCodec.escape(key)).append("\":")
+                    append(jsonValue(value))
+                }
+                append('}')
+            }
+            return EnvelopeCodec.encode(id, "mcp:result", payload)
+        }
+
+        private fun jsonValue(value: Any?): String {
+            return when (value) {
+                null -> "null"
+                is Boolean -> value.toString()
+                is Number -> value.toString()
+                is String -> "\"${EnvelopeCodec.escape(value)}\""
+                else -> "\"${EnvelopeCodec.escape(value.toString())}\""
+            }
+        }
     }
 }
 
@@ -116,8 +281,13 @@ class HandleResult(
     val payload: Map<String, Any?> = emptyMap(),
 )
 
+interface SocketEvents {
+    fun onMessage(webSocket: WebSocket, text: String)
+    fun onClosed()
+}
+
 interface DeviceSocket {
-    fun open(url: String, origin: String?, firstFrame: String): WebSocket
+    fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket
 }
 
 class OkHttpDeviceSocket : DeviceSocket {
@@ -125,13 +295,29 @@ class OkHttpDeviceSocket : DeviceSocket {
         .pingInterval(BridgeClient.PING_MS, TimeUnit.MILLISECONDS)
         .build()
 
-    override fun open(url: String, origin: String?, firstFrame: String): WebSocket {
+    override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
         val request = Request.Builder().url(url).apply {
             if (origin != null) header("Origin", origin)
         }.build()
         return client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
                 webSocket.send(firstFrame)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                events.onMessage(webSocket, text)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                events.onClosed()
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                events.onClosed()
             }
         })
     }

@@ -1,8 +1,12 @@
 package com.fullselfbrowsing.phone.project
 
+import com.fullselfbrowsing.phone.safety.MaskNode
+import com.fullselfbrowsing.phone.safety.PasswordMask
+
 class RefTable {
     private val keyToRef = LinkedHashMap<String, String>()
     private val refToKey = LinkedHashMap<String, String>()
+    private var liveKeys: Set<String>? = null
     private var next = 1
 
     fun assign(node: UiNode): String {
@@ -16,15 +20,37 @@ class RefTable {
         return ref
     }
 
+    fun publish(nodes: List<UiNode>) {
+        val keys = HashSet<String>()
+        fun walk(node: UiNode) {
+            keys.add(primaryKey(node))
+            node.children.forEach { walk(it) }
+        }
+        nodes.forEach { walk(it) }
+        liveKeys = keys
+    }
+
     fun resolve(ref: String, sink: () -> Unit = {}): String {
-        if (!refToKey.containsKey(ref)) return "refStale"
+        val key = refToKey[ref] ?: return "refStale"
+        val live = liveKeys
+        if (live != null && key !in live) return "refStale"
         return ref
+    }
+
+    fun keyFor(ref: String): String? {
+        val key = refToKey[ref] ?: return null
+        val live = liveKeys
+        if (live != null && key !in live) return null
+        return key
     }
 
     fun primaryKey(node: UiNode): String {
         val unique = node.uniqueId
         if (!unique.isNullOrBlank()) return "uid:$unique"
-        val text = normalize(node.text.ifBlank { node.contentDescription })
+        val secret = node.password || PasswordMask.matchesOtp(
+            MaskNode(node.text, node.hint, node.contentDescription),
+        )
+        val text = if (secret) "" else normalize(node.text.ifBlank { node.contentDescription })
         return "${node.windowId}|${node.resourceId}|${node.className}|$text"
     }
 

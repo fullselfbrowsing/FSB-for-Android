@@ -11,12 +11,16 @@ class TokenStore(private val filesDir: File) {
         )
     }
 
-    fun readSecret(): String? {
+    fun readSecret(): String? = readField(KillSwitch.SECRET_KEY)
+
+    fun readDeviceId(): String? = readField("deviceId")
+
+    fun readExpiresAt(): Long? = readField("expiresAt")?.toLongOrNull()
+
+    private fun readField(key: String): String? {
         val file = File(filesDir, KillSwitch.SESSION_FILE)
         if (!file.isFile) return null
-        val line = file.readLines().firstOrNull { it.substringBefore("=").trim() == KillSwitch.SECRET_KEY }
-            ?: return null
-        val value = line.substringAfter("=", "")
-        return value.takeIf { it.isNotEmpty() }
+        val line = file.readLines().firstOrNull { it.substringBefore("=").trim() == key } ?: return null
+        return line.substringAfter("=", "").takeIf { it.isNotEmpty() }
     }
 }

@@ -87,9 +87,11 @@ class SafetySupervisorTest {
         val recorder = RecorderPolicy()
         recorder.record("com.example.messaging", "sent a message", "see you at 7")
         recorder.record("com.example.views", "filled a field", "s3cret-views")
+        recorder.record("com.example.messaging", "sent a message", "meet at the station")
         val log = recorder.logSink.toString()
         assertFalse(log.contains("s3cret-views"))
         assertFalse(log.contains("see you at 7"))
+        assertFalse(log.contains("meet at the station"))
         assertFalse(recorder.hasMessageBodyField())
     }
 
@@ -105,6 +107,30 @@ class SafetySupervisorTest {
         assertTrue(marked.contains("<<untrusted-content>>"))
         assertTrue(marked.contains("<</untrusted-content>>"))
         assertFalse(marked.contains("&lt;&lt;untrusted-content"))
+    }
+
+    @Test
+    fun humanAllowApprovesThePendingToolOnce() {
+        val supervisor = SafetySupervisor()
+        val sink = CountingSink()
+        val opened = supervisor.decide(PhoneAction(tool = "click", nodeLabel = "Send"), sink::tap)
+        assertEquals("confirmation_pending", opened.code)
+        supervisor.gate.resolve(true)
+        val allowed = supervisor.decide(PhoneAction(tool = "click", nodeLabel = "Send"), sink::tap)
+        assertTrue(allowed.success)
+        assertEquals(1, sink.count)
+        val again = supervisor.decide(PhoneAction(tool = "click", nodeLabel = "Send"), sink::tap)
+        assertEquals("confirmation_pending", again.code)
+        assertEquals(1, sink.count)
+
+        val denied = SafetySupervisor()
+        val deniedSink = CountingSink()
+        denied.decide(PhoneAction(tool = "click", nodeLabel = "Pay"), deniedSink::tap)
+        denied.gate.resolve(false)
+        val still = denied.decide(PhoneAction(tool = "click", nodeLabel = "Pay"), deniedSink::tap)
+        assertEquals("confirmation_pending", still.code)
+        assertEquals(0, deniedSink.count)
+        assertFalse(denied.exposesConfirmedParameter())
     }
 
     @Test

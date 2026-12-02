@@ -94,11 +94,13 @@ export function advertisedPhoneTools(registered: readonly string[]): string[] {
   return registered.filter((name) => isPhoneAdvertised(name));
 }
 
-export function phoneDispatch(name: string): { success: false; errorCode: 'TOOL_ABSENT' } {
+export function phoneDispatch(
+  name: string,
+): { success: false; errorCode: 'TOOL_ABSENT' } | { forward: true } {
   if (!isPhoneAdvertised(name)) {
     return { success: false, errorCode: 'TOOL_ABSENT' };
   }
-  return { success: false, errorCode: 'TOOL_ABSENT' };
+  return { forward: true };
 }
 
 export { phoneDisconnectedWording };

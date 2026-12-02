@@ -72,6 +72,17 @@ class BridgeClientTest {
         }
     }
 
+    @Test
+    fun anAllowedActionUsesTheInstalledHandler() {
+        val client = BridgeClient(TokenStore(Files.createTempDirectory("fsb-b3").toFile()), SafetySupervisor())
+        client.actionHandler = { raw ->
+            HandleResult(success = true, errorCode = null, payload = mapOf("tool" to "scroll"))
+        }
+        val result = client.handle("""{"id":"a2","type":"mcp:execute-action","payload":{"tool":"scroll","params":{"direction":"down"}}}""")
+        assertTrue(result.success)
+        assertNotEquals("not-ready", result.errorCode)
+    }
+
     private fun qr(exp: Long, dial: String, purpose: String): String {
         return """{"v":1,"purpose":"$purpose","token":"tok-$exp","exp":$exp,"dial":"$dial"}"""
     }

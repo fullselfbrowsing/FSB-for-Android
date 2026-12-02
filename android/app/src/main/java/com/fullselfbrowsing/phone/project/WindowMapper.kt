@@ -24,20 +24,11 @@ object WindowMapper {
         return mapped
     }
 
-    private fun copy(node: AccessibilityNodeInfo, window: AccessibilityWindowInfo): UiNode {
-        val children = ArrayList<UiNode>()
-        for (index in 0 until node.childCount) {
-            val child = node.getChild(index) ?: continue
-            try {
-                children.add(copy(child, window))
-            } finally {
-                child.recycle()
-            }
-        }
+    fun identity(node: AccessibilityNodeInfo, windowId: Int, windowType: Int): UiNode {
         val bounds = android.graphics.Rect()
         node.getBoundsInScreen(bounds)
         return UiNode(
-            windowId = window.id,
+            windowId = windowId,
             className = node.className?.toString().orEmpty(),
             resourceId = node.viewIdResourceName.orEmpty(),
             text = node.text?.toString().orEmpty(),
@@ -54,9 +45,21 @@ object WindowMapper {
             scrollable = node.isScrollable,
             selected = node.isSelected,
             visible = node.isVisibleToUser,
-            children = children,
             packageName = node.packageName?.toString().orEmpty(),
-            windowType = window.type,
+            windowType = windowType,
         )
+    }
+
+    private fun copy(node: AccessibilityNodeInfo, window: AccessibilityWindowInfo): UiNode {
+        val children = ArrayList<UiNode>()
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            try {
+                children.add(copy(child, window))
+            } finally {
+                child.recycle()
+            }
+        }
+        return identity(node, window.id, window.type).copy(children = children)
     }
 }

@@ -14,11 +14,15 @@ class Perception(
     private val fixture: Fixture,
     val projector: Projector = Projector(),
     val recorder: SessionRecorder = SessionRecorder(),
+    private val live: (() -> Fixture)? = null,
 ) {
     var captures: Int = 0
     var secure: Boolean = false
     var intervalError: Boolean = false
+    var passwordVisible: Boolean = false
     var packageName: String = fixture.packageName
+    var captureSink: (() -> String?)? = null
+    var beforeCapture: () -> Unit = {}
 
     fun handle(raw: String): PerceptionResult {
         val type = EnvelopeCodec.field(raw, "type") ?: ""
@@ -38,35 +42,46 @@ class Perception(
                 text = closed.status,
             )
         }
+        val current = live?.invoke() ?: fixture
         if (type == "mcp:get-dom") {
             val cap = DomProjector.cap(raw)
-            val text = DomProjector.project(fixture.nodes, cap)
-            return PerceptionResult(success = true, text = text, elementCount = minOf(fixture.nodes.size, cap), cap = cap)
+            val text = DomProjector.project(current.nodes, cap)
+            return PerceptionResult(success = true, text = text, elementCount = minOf(current.nodes.size, cap), cap = cap)
         }
         if (type == "mcp:capture-screenshot" || tool == "capture_screenshot") {
             return capture(raw)
         }
-        val projected = projector.project(fixture)
+        val projected = projector.project(current)
         return PerceptionResult(success = true, text = projected.snapshot, image = null)
     }
 
     private fun capture(raw: String): PerceptionResult {
+        beforeCapture()
         val decision = supervisor.decide(PhoneAction(tool = "capture_screenshot", packageName = packageName))
         if (!decision.success) {
             return PerceptionResult(success = false, errorCode = decision.code, text = "")
         }
-        if (secure || NoGoList.refuses(packageName)) {
+        if (secure || passwordVisible || NoGoList.refuses(packageName)) {
+            return PerceptionResult(success = false, errorCode = "capture_refused", text = "")
+        }
+        val explicit = raw.contains("mcp:capture-screenshot") || raw.contains("capture_screenshot")
+        if (!ScreenshotPolicy.shouldCapture(interactive = 0, expectedAbsent = false, unchanged = false, explicit = explicit)) {
+            return PerceptionResult(success = false, errorCode = "capture_refused", text = "")
+        }
+        val image = captureSink?.invoke()
+        if (captureSink != null && image == null) {
             return PerceptionResult(success = false, errorCode = "capture_refused", text = "")
         }
         captures += 1
         if (intervalError) {
             intervalError = false
             captures += 1
+            captureSink?.invoke()
         }
         return PerceptionResult(
             success = true,
             text = "",
-            image = "jpeg",
+            image = image ?: "jpeg",
             mimeType = "image/jpeg",
         )
     }

@@ -20,4 +20,8 @@ interface GestureSink {
     fun home() = Unit
     fun launch(packageName: String) = Unit
     fun dragRefs(source: String, target: String) = Unit
+    fun arm(ref: String?, x: Int = 0, y: Int = 0) = Unit
+    fun armDrag(startX: Int, startY: Int, endX: Int, endY: Int, steps: Int) = Unit
+    fun key(name: String): Boolean = true
+    fun performed(): Boolean = true
 }

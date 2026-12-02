@@ -14,6 +14,7 @@ import { registerVaultTools } from './tools/vault.js';
 import { registerCapabilityTools } from './tools/capabilities.js';
 import { registerResources } from './resources/index.js';
 import { registerPrompts } from './prompts/index.js';
+import { registerPhonePrompts } from './phone/phone-prompts.js';
 import { isPhoneAdvertised } from './phone/tool-surface.js';
 import { registerBackTool } from './phone/back-tool.js';
 import { setPhoneWording } from './phone/wording.js';
@@ -57,7 +58,7 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
     registerBackTool(server, bridge, queue, agentScope);
   }
   registerTriggerTools(server, bridge, queue, agentScope);
-  registerManualTools(server, bridge, queue, agentScope);
+  registerManualTools(server, bridge, queue, agentScope, { phone: options.phone === true });
   registerReadOnlyTools(server, bridge, queue, agentScope);
   registerScreenshotTools(server, bridge, queue, agentScope);
   registerObservabilityTools(server, bridge, queue, agentScope);
@@ -65,7 +66,8 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   registerCapabilityTools(server, bridge, queue, agentScope);
   registerAutopilotTools(server, bridge, queue, agentScope);
   registerResources(server, bridge);
-  registerPrompts(server);
+  if (options.phone === true) registerPhonePrompts(server);
+  else registerPrompts(server);
 
   return { server, bridge, queue, agentScope };
 }

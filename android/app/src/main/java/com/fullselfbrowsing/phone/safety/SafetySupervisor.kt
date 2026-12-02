@@ -15,6 +15,10 @@ class SafetySupervisor(
         if (selfDisabled) return Decision.refuse("self_disabled")
         if (latch.paused && isMutating(action.tool)) return Decision.refuse("paused")
         if (gate.isPending && isMutating(action.tool)) return Decision.refuse("confirmation_pending")
+        if (gate.consumeApproval(action.tool, action.packageName)) {
+            if (isMutating(action.tool)) sink()
+            return Decision.allow()
+        }
         val packageName = action.packageName
         if (packageName != null && NoGoList.refuses(packageName)) {
             selfDisabled = true
@@ -34,9 +38,13 @@ class SafetySupervisor(
         }
         val phrase = listOfNotNull(action.nodeLabel, action.params["text"] as? String).joinToString(" ")
         when (InjectionHook.classify(phrase)) {
-            HookResult.Flag, HookResult.Unsure -> {
+            HookResult.Flag -> {
                 selfDisabled = true
                 return Decision.refuse("self_disabled")
+            }
+            HookResult.Unsure -> {
+                gate.open(action.tool, action.packageName)
+                return Decision.refuse("confirmation_pending")
             }
             HookResult.Clear -> Unit
         }
@@ -46,7 +54,7 @@ class SafetySupervisor(
         }
         val effect = EffectClassifier.classify(action.nodeLabel, action.tool)
         if (effect != Effect.Ordinary) {
-            gate.open(action.tool)
+            gate.open(action.tool, action.packageName)
             return Decision.refuse("confirmation_pending")
         }
         if (isMutating(action.tool)) sink()
@@ -55,7 +63,7 @@ class SafetySupervisor(
 
     fun exposesConfirmedParameter(): Boolean = false
 
-    private fun isFill(tool: String): Boolean = tool == "type_text" || tool == "insert_text" || tool == "ime_commit"
+    private fun isFill(tool: String): Boolean = tool in FILLS
 
     private fun isMutating(tool: String): Boolean = tool !in READS
 
@@ -75,11 +83,20 @@ class SafetySupervisor(
             "stop_task",
             "get_task_status",
         )
+        private val FILLS = setOf(
+            "type_text",
+            "insert_text",
+            "ime_commit",
+            "type",
+            "cdpInsertText",
+        )
         private val READS = setOf(
             "get_page_snapshot",
             "read_page",
             "get_text",
             "get_attribute",
+            "getText",
+            "getAttribute",
             "get_dom_snapshot",
             "list_tabs",
         )
