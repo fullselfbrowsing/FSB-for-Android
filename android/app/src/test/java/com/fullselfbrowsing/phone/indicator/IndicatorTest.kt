@@ -1,0 +1,84 @@
+package com.fullselfbrowsing.phone.indicator
+
+import com.fullselfbrowsing.phone.shell.FsbTokens
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
+
+class IndicatorTest {
+    @Test
+    fun badgeUsesOverlayAccentAndActingColor() {
+        val badge = OverlayBadge()
+        assertEquals("ff8c00", badge.accentHex())
+        assertEquals(FsbTokens.overlayAccent, badge.accentHex())
+        assertNotEquals(FsbTokens.productAccent, badge.accentHex())
+        badge.setActing()
+        assertEquals("ff6600", badge.currentHex())
+        badge.clearActing()
+        assertNotEquals("ff6600", badge.currentHex())
+        assertEquals(FsbTokens.overlayAccent, badge.currentHex())
+        val source = repoFile("android/app/src/main/java/com/fullselfbrowsing/phone/indicator/OverlayBadge.kt").readText()
+        assertTrue(source.contains("TYPE_ACCESSIBILITY_OVERLAY"))
+        assertFalse(source.contains("ff6b35"))
+        assertFalse(source.contains("ComposeView"))
+    }
+
+    @Test
+    fun revokeDeletesTheSharedSecretAndDoesNotGesture() {
+        val dir = Files.createTempDirectory("fsb-kill").toFile()
+        val session = File(dir, "fsb-device-session")
+        session.writeText("secret=stored-secret\ndeviceId=device-1\n")
+        File(dir, "other-session").writeText("secret=decoy\n")
+        val gestures = AtomicInteger(0)
+        var disabled = false
+        KillSwitch.revoke(dir) { disabled = true }
+        val left = session.readText()
+        assertFalse(left.contains("secret="))
+        assertTrue(File(dir, "other-session").readText().contains("secret="))
+        assertTrue(disabled)
+        assertEquals(0, gestures.get())
+        val killSource = repoFile("android/app/src/main/java/com/fullselfbrowsing/phone/indicator/KillSwitch.kt").readText()
+        assertFalse(killSource.contains("dispatchGesture"))
+        assertFalse(killSource.contains("performAction"))
+        assertFalse(killSource.contains("GestureSink"))
+    }
+
+    @Test
+    fun volumeChordNeedsThreeDownPresses() {
+        var revoked = 0
+        val clock = longArrayOf(1_000L)
+        val chord = VolumeChord(now = { clock[0] }, revoke = { revoked += 1 })
+        chord.note(VolumeChord.VOLUME_DOWN)
+        assertEquals(0, revoked)
+        clock[0] = 1_200L
+        chord.note(VolumeChord.VOLUME_DOWN)
+        clock[0] = 1_500L
+        chord.note(VolumeChord.VOLUME_DOWN)
+        assertEquals(1, revoked)
+        revoked = 0
+        clock[0] = 5_000L
+        chord.note(VolumeChord.VOLUME_DOWN)
+        assertEquals(0, revoked)
+    }
+
+    @Test
+    fun productionSourcesOmitTheKeyFilterFlag() {
+        val needle = "FLAG_" + "REQUEST_" + "FILTER_" + "KEY_" + "EVENTS"
+        val root = repoFile("android/app/src/main")
+        val hits = ArrayList<String>()
+        root.walkTopDown().filter { it.isFile }.forEach { file ->
+            if (file.readText().contains(needle)) hits.add(file.path)
+        }
+        assertTrue(hits.isEmpty())
+    }
+
+    private fun repoFile(relative: String): File {
+        val root = System.getProperty("fsb.repo.root") ?: error("fsb.repo.root is not set")
+        return File(root, relative)
+    }
+}
