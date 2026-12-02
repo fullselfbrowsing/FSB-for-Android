@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import express, { type Request, type Response } from 'express';
+import { attachFrontDoor } from './front-door.ts';
 import { attachAuthorization } from './oauth.ts';
 
 export type Harness = {
@@ -69,6 +70,7 @@ export async function startHarness(): Promise<Harness> {
   }
 
   const authorization = attachAuthorization(app, info.port);
+  attachFrontDoor(app, info.port);
   for (const path of jsonPaths) {
     app.all(path, jsonUnauthorized);
   }

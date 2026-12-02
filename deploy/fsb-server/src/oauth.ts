@@ -75,14 +75,6 @@ function allowFetch(issuer: string, resources: Set<string>, clientId: string): b
   return true;
 }
 
-function challenge(res: Response, metadataUrl: string): void {
-  res.setHeader(
-    'WWW-Authenticate',
-    `Bearer error="invalid_token", resource_metadata="${metadataUrl}"`,
-  );
-  res.status(401).type('application/json').json({ error: 'invalid_token' });
-}
-
 function resourceOf(provider: Provider, aud: string | string[] | undefined): URL | undefined {
   const allowed = audiences.get(provider);
   const values = Array.isArray(aud) ? aud : [aud];
@@ -121,7 +113,6 @@ export function attachAuthorization(app: Express, port: number): { close: () => 
   const issuer = `http://127.0.0.1:${port}/oauth`;
   const resource = normalizeResource(`http://127.0.0.1:${port}/mcp`)!;
   const allowed = new Set<string>([...publicResources, resource]);
-  const metadataUrl = `http://127.0.0.1:${port}/.well-known/oauth-protected-resource`;
 
   const provider = new Provider(issuer, {
     clients: [
@@ -256,20 +247,6 @@ export function attachAuthorization(app: Express, port: number): { close: () => 
   app.get('/.well-known/oauth-authorization-server', rewriteAuthorizationServer);
   app.get('/.well-known/oauth-authorization-server/oauth', rewriteAuthorizationServer);
   app.use('/oauth', callback);
-  app.all('/mcp', async (req: Request, res: Response) => {
-    const header = req.headers.authorization;
-    const match = typeof header === 'string' ? /^Bearer\s+(\S+)$/i.exec(header) : null;
-    if (!match) {
-      challenge(res, metadataUrl);
-      return;
-    }
-    try {
-      await verifier(match[1]);
-      res.status(200).type('application/json').json({ ok: true });
-    } catch {
-      challenge(res, metadataUrl);
-    }
-  });
 
   return {
     close() {

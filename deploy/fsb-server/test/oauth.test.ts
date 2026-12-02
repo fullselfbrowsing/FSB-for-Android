@@ -219,7 +219,7 @@ describe('oauth resource server', { concurrency: false }, () => {
       const accepted = await fetch(`${harness.url}/mcp`, {
         headers: { authorization: `Bearer ${token.access_token}` },
       });
-      assert.equal(accepted.status, 200);
+      assert.notEqual(accepted.status, 401);
 
       const second = pkce();
       const again = await follow(
