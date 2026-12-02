@@ -74,7 +74,7 @@ Each task was committed atomically:
 2. **Task 2: Views fixture, serializer, one measurement row, and the ugly page** - `e2cb9b5` (feat)
 3. **Task 3: Full measurement table, ref stability, device gap, and boundary check** - `cd1b6b7` (feat)
 
-**Plan metadata:** pending docs commit
+**Plan metadata:** `63d96c9` (docs: complete plan)
 
 ## Files Created/Modified
 
@@ -158,7 +158,7 @@ None - no external service configuration required.
 - FOUND: spike/harness.mjs, spike/run.mjs, spike/check.mjs, spike/MEASUREMENTS.md, spike/page/index.html, spike/page/serve.mjs
 - FOUND: spike/fixtures/recyclerview-before.json, spike/fixtures/recyclerview-after.json
 - FOUND: spike/serialized/views.a11y.json, spike/serialized/recyclerview-before.a11y.json, spike/serialized/recyclerview-after.a11y.json
-- FOUND commits: bffe696, e2cb9b5, cd1b6b7
+- FOUND commits: bffe696, e2cb9b5, cd1b6b7, 63d96c9
 
 ---
 *Phase: 01-measurement-spike*
