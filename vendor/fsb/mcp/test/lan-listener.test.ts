@@ -96,7 +96,7 @@ describe('lan listener', { concurrency: false }, () => {
     writeFileSync(path, `${JSON.stringify(parsed)}\n`, 'utf8');
     chmodSync(path, 0o600);
 
-    const now = 1_700_000_000_000;
+    const now = Date.now();
     const payload = issuePairingToken({ now, dial: 'ws://127.0.0.1:9' });
     const hub = new WebSocketBridge({ port: 0, handshakeTimeoutMs: 4_000 });
     await hub.connect();
@@ -104,7 +104,7 @@ describe('lan listener', { concurrency: false }, () => {
     await listener.start({ host: '127.0.0.1', port: 0 });
     const url = `ws://127.0.0.1:${listener.listeningPort()}`;
     const good = new WebSocket(url);
-    const bad = new WebSocket(url);
+    let bad: WebSocket | null = null;
     try {
       assert.equal(await onceOpen(good), true);
       const goodFrames = collect(good);
@@ -120,6 +120,7 @@ describe('lan listener', { concurrency: false }, () => {
       assert.notEqual(register.device, OTHER_DEVICE_ID);
       assert.equal(goodFrames.some((frame) => frame.includes(OTHER_DEVICE_ID)), false);
 
+      bad = new WebSocket(url);
       assert.equal(await onceOpen(bad), true);
       const badFrames = collect(bad);
       const closed = onceClose(bad);
@@ -131,7 +132,7 @@ describe('lan listener', { concurrency: false }, () => {
       assert.equal(badFrames.map(parsedFrame).some((frame) => frame?.type === 'agent:register'), false);
     } finally {
       good.terminate();
-      bad.terminate();
+      bad?.terminate();
       await listener.close();
       hub.disconnect();
     }
