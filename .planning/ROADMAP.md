@@ -1,0 +1,172 @@
+# Roadmap: FSB for Android
+
+## Overview
+
+One milestone covers the whole architecture. Seven phases split owner slices 0–4. They do not drop the remote phone, parity, or distribution, and they do not add an eighth phase for design, safety, or Play. There is no v2. The nearby-phone release is Phase 3, and that release includes the on-device safety rails. Design tokens from FSB PR #173 ship with the surface that draws them. The relay is the existing Fly app `fsb-server`. This run does not `fly deploy` and does not push or open a pull request against `fullselfbrowsing/FSB`.
+
+Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a missing Pixel, Samsung, logged-in third-party app, or Fly credential, and continue.
+
+## Milestones
+
+- 🚧 **v1.0 Whole architecture** — Phases 1-7 (in progress)
+
+## Phases
+
+**Phase Numbering:**
+
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+- [ ] **Phase 1: Measurement spike** - Measure tokens, fidelity, latency, and ref stability; the spike is not the product
+- [ ] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only
+- [ ] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release
+- [ ] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying
+- [ ] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory
+- [ ] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind
+- [ ] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision
+
+## Phase Details
+
+### Phase 1: Measurement spike
+**Goal:** A throwaway harness records tokens, fidelity, latency, and RecyclerView ref stability, or a logged device gap, and is not imported by android/ or vendor/fsb/.
+**Mode:** mvp
+**Depends on**: Nothing (first phase)
+**Requirements**: RD-SPIKE
+**Success Criteria** (what must be TRUE):
+  1. The measurement table of tokens, fidelity, latency, and RecyclerView ref stability exists, or the device gap is logged, and neither android/ nor vendor/fsb/ imports the spike.
+  2. Any grammar change is written in MEASUREMENTS.md before Phase 2 freezes tool-result fixtures and before Phase 3 commits the projector.
+  3. The spike does not declare isAccessibilityTool and is not the product; it may be ugly.
+  4. The repo-boundary check starts here and is re-checked in Phase 2, where TS-REPO is mapped: this phase does not push or open a pull request against fullselfbrowsing/FSB.
+**Plans**: TBD
+**Research:** skip — the spike is the research. Do not give it a product architecture.
+
+TS-REPO maps to Phase 2 only. The boundary check starts in this phase and is re-checked later. The spike stays off the install path.
+
+### Phase 2: Hub seam
+**Goal:** Vendored fsb-mcp-server 0.11.5 at vendor/fsb/ stays on SDK 1.29.0, accepts an authenticated device socket on loopback only, keeps the queue and ownership rules, fixes the selector and element-cap defects, and proves the server half of QR pairing plus a separate LAN listener.
+**Mode:** mvp
+**Depends on**: Phase 1
+**Requirements**: TS-BRIDGE, TS-LAN, TS-SDK-PIN, TS-REPO, TS-QUEUE-OWNERSHIP, TS-TOOL-SURFACE, TS-DEFECTS
+**Success Criteria** (what must be TRUE):
+  1. new WebSocketBridge({ host: '0.0.0.0' }) still throws BRIDGE_NON_LOOPBACK_BIND.
+  2. A fake device socket with the wrong secret receives no forward mcp:* traffic, no snapshots, and no relay state that names other devices; a correct socket receives a server-stamped device, and a client-supplied device is ignored.
+  3. The ten hidden tools and the Phase 4-6 tools are absent from the --phone advertisement, not registered as fake successes.
+  4. vendor/fsb/ has no .git, no upstream remote, no publish workflow, and private true; the SDK pin is still 1.29.0; a repo-root check fails if a plan would push or open a pull request against fullselfbrowsing/FSB.
+  5. The LAN listener is a separate authenticated listener that injects a socket, it is finished in this phase and not moved to Phase 4, and adb reverse remains the path Phase 3 must ship.
+**Plans**: TBD
+**Research:** skip — the seam is file-anchored. Do not codemod the SDK.
+
+The server half of TS-QR and TS-NEARBY is proven here: a terminal QR a fake socket can complete, and the authenticated listener. Those two requirement IDs close in Phase 3, when the phone scans the QR and install --phone can run the cross-app task. Do not cut the listener. The hub itself stays loopback-only.
+
+### Phase 3: Nearby phone
+**Goal:** A coding agent completes a cross-app task on a nearby phone over stdio, the consent screen and on-device rails ship with that release, and run_task, stop_task, and get_task_status stay hidden.
+**Mode:** mvp
+**Depends on**: Phase 2
+**Requirements**: TS-SERVICE, TS-GRAMMAR, TS-DISPATCH-FIELDS, TS-REFS, TS-VERIFY, TS-STUCK, TS-PASSWORD-MASK, TS-SCREENSHOT, TS-NEARBY, TS-QR, TS-PING, TS-ENVELOPE, TS-RECORDER, TS-NOGO, TS-SELF-DISABLE, TS-PAUSE, TS-GATES, TS-OTP, TS-INDICATOR, TS-KILL, TS-CONSENT, TS-DATAMARK, TS-NORETAIN, TS-NOT-TOOL, TS-VISIBILITY, RD-DESIGN, TOOL-D01, TOOL-D02, TOOL-D03, TOOL-D04, TOOL-D05, TOOL-D06, TOOL-D07, TOOL-D08, TOOL-D09, TOOL-D10, TOOL-D11, TOOL-D12, TOOL-D13, TOOL-D14, TOOL-D15, TOOL-D16, TOOL-D17, TOOL-D18, TOOL-D19, TOOL-D20, TOOL-D21, TOOL-D23, TOOL-D24, TOOL-D25, TOOL-D33, TOOL-D34, TOOL-A01, TOOL-A02, TOOL-A03, TOOL-A04, TOOL-A05, TOOL-A06, TOOL-A07, TOOL-A08, TOOL-A09, TOOL-A10, TOOL-A11, TOOL-A12, TOOL-A13, TOOL-A14, TOOL-A15, TOOL-H01, TOOL-H02, TOOL-H03, TOOL-H04, TOOL-H05, TOOL-H06, TOOL-H07, TOOL-H08, TOOL-H09, TOOL-H10
+**Success Criteria** (what must be TRUE):
+  1. Manifest and service XML do not contain isAccessibilityTool, and CI grep fails the build if that string, QUERY_ALL_PACKAGES, SMS permissions, notification-listener, device-admin, dataSync, android:process, or FLAG_REQUEST_FILTER_KEY_EVENTS appears.
+  2. Password nodes are masked in the first snapshot, in DOM JSON, and in anything the recorder writes, and a ref miss returns refStale and performs no gesture.
+  3. There is no confirmed parameter; while a gate is open, click, click_at, press_enter, press_key, navigate, global actions, and IME commits perform nothing, and confirmation UI is absent from the snapshot.
+  4. install --phone uses ADB and an explicit serial, prints a single-use QR that expires in 60 seconds, does not log the payload, and does not claim ADB skips Restricted Settings; product accent is #ff6b35 and overlay accent is #ff8c00, and they are not swapped.
+  5. JVM tests for grammar, hash, envelope, tool classification, and the safety rules pass without a device; the cross-app demo runs if an emulator can run it, otherwise the gap is logged; run_task, stop_task, and get_task_status are not advertised and not faked.
+**Plans**: TBD
+**UI hint**: yes
+**Research:** targeted only — the confirmation control the frozen executor cannot reach, and the API 30-32 path when ACTION_SET_TEXT fails. Do not re-research whether the rails exist.
+
+This is the safety-rail release. TOOL-A16, TOOL-A17, and TOOL-A18 are mapped to Phase 4. Phase 3 must not advertise them and must not fake them. RD-DESIGN closes here, on every Phase 3 surface. Later surfaces reuse these tokens; they do not get a design phase. Fixtures may be read from spike/. android/ must not import the spike.
+
+### Phase 4: Remote phone
+**Goal:** The same cross-app task runs through the existing Fly app fsb-server, the consent screen names the remote agent, and this run does not fly deploy.
+**Mode:** mvp
+**Depends on**: Phase 3
+**Requirements**: RD-REMOTE, RD-OAUTH, RD-WIRES, RD-DISCONNECT, RD-IDEMPOTENT, RD-LONGACTION, RD-FGS, RD-FCM, RD-DASHBOARD, RD-DIRECTORY, RD-DUMBPIPE-DOC, TOOL-A16, TOOL-A17, TOOL-A18
+**Success Criteria** (what must be TRUE):
+  1. A local relay harness proves an in-flight call becomes device_disconnected when the socket drops, inside the client timeout, and a retry with the same handle does not gesture twice.
+  2. Logs from that harness contain no snapshot body and no image bytes, and the relay does not write screen content to /data.
+  3. Tool descriptions state that the operator can see trees and screenshots and that nothing is persisted; MOUNT.md names the new paths, forbids /ws, /api/pair, /dashboard, and screen writes, and there is no second fly.toml app name.
+  4. OAuth tokens not issued for this server are rejected, sessions are not authentication, and the phone's device credential is not the client's MCP access token.
+  5. The manifest forbids dataSync; if a phone or Fly credential is absent the gap is logged, and this run does not fly deploy.
+**Plans**: TBD
+**UI hint**: yes
+**Research:** yes — OAuth 2.1 on the existing Express 4 process, both wire shapes, the idempotency handle, and the Fly mount. Do not research a new Fly app.
+
+TS-CONSENT stays mapped to Phase 3. This phase names the remote agent on that same screen. RD-DESIGN stays mapped to Phase 3; the dashboard and remote consent use those tokens. The dumb-pipe alternative is a document, not a build. Do not create a Fly app.
+
+### Phase 5: Vault, triggers, memory
+**Goal:** The agent fills a Keystore credential on the phone screen, runs live-observe triggers, and reads package-keyed memory, and raw secrets never cross the socket.
+**Mode:** mvp
+**Depends on**: Phase 4
+**Requirements**: RD-VAULT, RD-TRIGGERS, RD-MEMORY, TOOL-A19, TOOL-A20, TOOL-A21, TOOL-A22, TOOL-A23, TOOL-A24, TOOL-A25, TOOL-A26, TOOL-D22, TOOL-D31, TOOL-D32
+**Success Criteria** (what must be TRUE):
+  1. A test asserts the socket payload for a fill has ids and masked metadata only, and fill_credential has no password or otp field.
+  2. If the node is sensitivity-hidden and the action is denied, the phone stops and hands over to the human; it does not OCR and it does not add isAccessibilityTool.
+  3. An absent vault is an honest "not unlocked / none saved," not a success with empty secrets.
+  4. refresh-poll is not implemented and not advertised, and memory is keyed by package; the web catalog is not copied in as phone capabilities.
+  5. Phase 3 masking, datamark, and confirmation freeze still pass; this phase does not weaken them.
+**Plans**: TBD
+**UI hint**: yes
+**Research:** skip — Keystore plus BiometricPrompt, and the existing condition engine. Planning picks the dozen guide packages. Do not drop that row.
+
+RD-DESIGN stays mapped to Phase 3. Vault surfaces use those tokens. This phase does not add the rails.
+
+### Phase 6: Capabilities, replay, classifier
+**Goal:** The agent invokes an intent capability through the existing gate, replays a session only after one approval screen, and a classifier can flag a fixture and unbind the service.
+**Mode:** mvp
+**Depends on**: Phase 5
+**Requirements**: RD-CATALOG, RD-REPLAY, RD-CLASSIFIER, RD-DATAMARK, TOOL-A27, TOOL-A28, TOOL-D26, TOOL-D27, TOOL-D28, TOOL-D29, TOOL-D30
+**Success Criteria** (what must be TRUE):
+  1. invoke_capability resolves the package, then classifies, immediately before launch, and a RemoteInput reply is a send that hits the Phase 3 gate.
+  2. EXECUTE_APP_FUNCTIONS is not called and not requested.
+  3. Replay of a messaging step stores "opened chat, tapped Send," not the text, and the one approval card is excluded from the snapshot.
+  4. The classifier flags at least one fixture the Phase 3 hook was built to accept; on a flag the service unbinds and explains, and if unsure it self-disables.
+  5. Datamark on logs, replay, and capability results does not regress Phase 3 marking, and isAccessibilityTool is still absent.
+**Plans**: TBD
+**UI hint**: yes
+**Research:** yes — classifier model, threshold, and dataset. Capability descriptors are specified enough that research stays on the classifier.
+
+RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This phase replaces the Phase 3 classifier hook; it does not add the rails, and it must not declare isAccessibilityTool.
+
+### Phase 7: Distribution record
+**Goal:** A signed release APK exists, install --phone is the documented default, and the autonomous agent stays off Play as a written decision.
+**Mode:** mvp
+**Depends on**: Phase 6
+**Requirements**: RD-RELEASE, RD-ADB-DEFAULT, RD-LIMITED, RD-PILOT-NOTE, RD-PLAY-DECISION
+**Success Criteria** (what must be TRUE):
+  1. A signed APK exists, produced with apksigner v2+v3; the keystore is not in git; there is no Play App Signing, no Play listing, and no Accessibility declaration workflow.
+  2. Docs name the Restricted Settings tap and do not claim ADB skips it, and they do not tell ADB users to complete the advanced flow.
+  3. Pilot markets are named and re-checked rather than baked into code, verification countries are a different list, and docs state that ADB installs are not subject to developer verification.
+  4. The limited-distribution device cap is re-read from the official FAQ at planning time and is not hardcoded as 20, and the Play-SKU text is a decision record with no scripted-SKU code and no isAccessibilityTool.
+  5. If the verified-developer account cannot be created, that gap is logged and the signed APK still exists; the Phase 2 repo-boundary check still passes.
+**Plans**: TBD
+**Research:** skip — documentation and a FAQ re-check at planning time. Not a Play phase.
+
+## Coverage
+
+129/129 v1 requirements mapped to exactly one phase. Unmapped: 0. No v2. No eighth phase.
+
+| Phase | Count | Closes |
+|-------|------:|--------|
+| 1. Measurement spike | 1 | RD-SPIKE |
+| 2. Hub seam | 7 | TS-BRIDGE, TS-LAN, TS-SDK-PIN, TS-REPO, TS-QUEUE-OWNERSHIP, TS-TOOL-SURFACE, TS-DEFECTS |
+| 3. Nearby phone | 77 | Nearby contract, safety rails, RD-DESIGN, TOOL-D01-D21, TOOL-D23-D25, TOOL-D33-D34, TOOL-A01-A15, TOOL-H01-H10 |
+| 4. Remote phone | 14 | Remote relay, TOOL-A16, TOOL-A17, TOOL-A18 |
+| 5. Vault, triggers, memory | 14 | RD-VAULT, RD-TRIGGERS, RD-MEMORY, TOOL-A19-A26, TOOL-D22, TOOL-D31, TOOL-D32 |
+| 6. Capabilities, replay, classifier | 11 | RD-CATALOG, RD-REPLAY, RD-CLASSIFIER, RD-DATAMARK, TOOL-A27, TOOL-A28, TOOL-D26-D30 |
+| 7. Distribution record | 5 | RD-RELEASE, RD-ADB-DEFAULT, RD-LIMITED, RD-PILOT-NOTE, RD-PLAY-DECISION |
+
+Split work, not a second mapping: TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. Measurement spike | 0/TBD | Not started | - |
+| 2. Hub seam | 0/TBD | Not started | - |
+| 3. Nearby phone | 0/TBD | Not started | - |
+| 4. Remote phone | 0/TBD | Not started | - |
+| 5. Vault, triggers, memory | 0/TBD | Not started | - |
+| 6. Capabilities, replay, classifier | 0/TBD | Not started | - |
+| 7. Distribution record | 0/TBD | Not started | - |

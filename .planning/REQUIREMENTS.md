@@ -209,17 +209,145 @@ None. Do not move the remote phone, parity, or distribution out of this mileston
 
 ## Traceability
 
-Populated by roadmap creation. Every v1 requirement maps to exactly one phase.
+Every v1 requirement maps to exactly one phase. Split work is not a second mapping: TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7; the server half of TS-QR and TS-NEARBY is proven in Phase 2 and those IDs close in Phase 3; TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3; RD-DESIGN closes in Phase 3 and later surfaces reuse those tokens.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| (pending roadmap) | — | Pending |
+| TS-ENVELOPE | Phase 3 | Pending |
+| TS-TOOL-SURFACE | Phase 2 | Pending |
+| TS-QUEUE-OWNERSHIP | Phase 2 | Pending |
+| TS-GRAMMAR | Phase 3 | Pending |
+| TS-DISPATCH-FIELDS | Phase 3 | Pending |
+| TS-REFS | Phase 3 | Pending |
+| TS-VERIFY | Phase 3 | Pending |
+| TS-STUCK | Phase 3 | Pending |
+| TS-PASSWORD-MASK | Phase 3 | Pending |
+| TS-DEFECTS | Phase 2 | Pending |
+| TS-SCREENSHOT | Phase 3 | Pending |
+| TS-BRIDGE | Phase 2 | Pending |
+| TS-NEARBY | Phase 3 | Pending |
+| TS-QR | Phase 3 | Pending |
+| TS-LAN | Phase 2 | Pending |
+| TS-SERVICE | Phase 3 | Pending |
+| TS-RECORDER | Phase 3 | Pending |
+| TS-NOGO | Phase 3 | Pending |
+| TS-SELF-DISABLE | Phase 3 | Pending |
+| TS-PAUSE | Phase 3 | Pending |
+| TS-GATES | Phase 3 | Pending |
+| TS-OTP | Phase 3 | Pending |
+| TS-INDICATOR | Phase 3 | Pending |
+| TS-KILL | Phase 3 | Pending |
+| TS-CONSENT | Phase 3 | Pending |
+| TS-DATAMARK | Phase 3 | Pending |
+| TS-NORETAIN | Phase 3 | Pending |
+| TS-PING | Phase 3 | Pending |
+| TS-REPO | Phase 2 | Pending |
+| TS-NOT-TOOL | Phase 3 | Pending |
+| TS-VISIBILITY | Phase 3 | Pending |
+| TS-SDK-PIN | Phase 2 | Pending |
+| RD-SPIKE | Phase 1 | Pending |
+| RD-DESIGN | Phase 3 | Pending |
+| RD-REMOTE | Phase 4 | Pending |
+| RD-OAUTH | Phase 4 | Pending |
+| RD-WIRES | Phase 4 | Pending |
+| RD-DISCONNECT | Phase 4 | Pending |
+| RD-IDEMPOTENT | Phase 4 | Pending |
+| RD-LONGACTION | Phase 4 | Pending |
+| RD-FGS | Phase 4 | Pending |
+| RD-FCM | Phase 4 | Pending |
+| RD-DASHBOARD | Phase 4 | Pending |
+| RD-DIRECTORY | Phase 4 | Pending |
+| RD-DUMBPIPE-DOC | Phase 4 | Pending |
+| RD-VAULT | Phase 5 | Pending |
+| RD-TRIGGERS | Phase 5 | Pending |
+| RD-MEMORY | Phase 5 | Pending |
+| RD-CATALOG | Phase 6 | Pending |
+| RD-REPLAY | Phase 6 | Pending |
+| RD-CLASSIFIER | Phase 6 | Pending |
+| RD-DATAMARK | Phase 6 | Pending |
+| RD-RELEASE | Phase 7 | Pending |
+| RD-ADB-DEFAULT | Phase 7 | Pending |
+| RD-LIMITED | Phase 7 | Pending |
+| RD-PILOT-NOTE | Phase 7 | Pending |
+| RD-PLAY-DECISION | Phase 7 | Pending |
+| TOOL-D01 | Phase 3 | Pending |
+| TOOL-D02 | Phase 3 | Pending |
+| TOOL-D03 | Phase 3 | Pending |
+| TOOL-D04 | Phase 3 | Pending |
+| TOOL-D05 | Phase 3 | Pending |
+| TOOL-D06 | Phase 3 | Pending |
+| TOOL-D07 | Phase 3 | Pending |
+| TOOL-D08 | Phase 3 | Pending |
+| TOOL-D09 | Phase 3 | Pending |
+| TOOL-D10 | Phase 3 | Pending |
+| TOOL-D11 | Phase 3 | Pending |
+| TOOL-D12 | Phase 3 | Pending |
+| TOOL-D13 | Phase 3 | Pending |
+| TOOL-D14 | Phase 3 | Pending |
+| TOOL-D15 | Phase 3 | Pending |
+| TOOL-D16 | Phase 3 | Pending |
+| TOOL-D17 | Phase 3 | Pending |
+| TOOL-D18 | Phase 3 | Pending |
+| TOOL-D19 | Phase 3 | Pending |
+| TOOL-D20 | Phase 3 | Pending |
+| TOOL-D21 | Phase 3 | Pending |
+| TOOL-D22 | Phase 5 | Pending |
+| TOOL-D23 | Phase 3 | Pending |
+| TOOL-D24 | Phase 3 | Pending |
+| TOOL-D25 | Phase 3 | Pending |
+| TOOL-D26 | Phase 6 | Pending |
+| TOOL-D27 | Phase 6 | Pending |
+| TOOL-D28 | Phase 6 | Pending |
+| TOOL-D29 | Phase 6 | Pending |
+| TOOL-D30 | Phase 6 | Pending |
+| TOOL-D31 | Phase 5 | Pending |
+| TOOL-D32 | Phase 5 | Pending |
+| TOOL-D33 | Phase 3 | Pending |
+| TOOL-D34 | Phase 3 | Pending |
+| TOOL-A01 | Phase 3 | Pending |
+| TOOL-A02 | Phase 3 | Pending |
+| TOOL-A03 | Phase 3 | Pending |
+| TOOL-A04 | Phase 3 | Pending |
+| TOOL-A05 | Phase 3 | Pending |
+| TOOL-A06 | Phase 3 | Pending |
+| TOOL-A07 | Phase 3 | Pending |
+| TOOL-A08 | Phase 3 | Pending |
+| TOOL-A09 | Phase 3 | Pending |
+| TOOL-A10 | Phase 3 | Pending |
+| TOOL-A11 | Phase 3 | Pending |
+| TOOL-A12 | Phase 3 | Pending |
+| TOOL-A13 | Phase 3 | Pending |
+| TOOL-A14 | Phase 3 | Pending |
+| TOOL-A15 | Phase 3 | Pending |
+| TOOL-A16 | Phase 4 | Pending |
+| TOOL-A17 | Phase 4 | Pending |
+| TOOL-A18 | Phase 4 | Pending |
+| TOOL-A19 | Phase 5 | Pending |
+| TOOL-A20 | Phase 5 | Pending |
+| TOOL-A21 | Phase 5 | Pending |
+| TOOL-A22 | Phase 5 | Pending |
+| TOOL-A23 | Phase 5 | Pending |
+| TOOL-A24 | Phase 5 | Pending |
+| TOOL-A25 | Phase 5 | Pending |
+| TOOL-A26 | Phase 5 | Pending |
+| TOOL-A27 | Phase 6 | Pending |
+| TOOL-A28 | Phase 6 | Pending |
+| TOOL-H01 | Phase 3 | Pending |
+| TOOL-H02 | Phase 3 | Pending |
+| TOOL-H03 | Phase 3 | Pending |
+| TOOL-H04 | Phase 3 | Pending |
+| TOOL-H05 | Phase 3 | Pending |
+| TOOL-H06 | Phase 3 | Pending |
+| TOOL-H07 | Phase 3 | Pending |
+| TOOL-H08 | Phase 3 | Pending |
+| TOOL-H09 | Phase 3 | Pending |
+| TOOL-H10 | Phase 3 | Pending |
 
 **Coverage:**
 - v1 requirements: 129 total
-- Mapped to phases: 0
-- Unmapped: 129 ⚠️
+- Mapped to phases: 129
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-01*
-*Last updated: 2026-12-01 after initial definition*
+*Last updated: 2026-12-01 after roadmap creation*
