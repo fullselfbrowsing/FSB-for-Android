@@ -125,6 +125,9 @@ Usage:
   fsb-mcp-server setup              Print install snippets for common MCP clients
   fsb-mcp-server wait-for-extension Wait until the extension connects
   fsb-mcp-server install             Install FSB to an MCP client config (21 platforms)
+  fsb-mcp-server install --phone [--serial <id>] [--apk <path>]
+                                 Install the phone APK, reverse tcp:7225, and print a 60-second QR.
+                                 Open App info and tap Allow restricted settings. Restricted Settings still requires that tap.
   fsb-mcp-server install --list      Show all platforms with detection status
   fsb-mcp-server uninstall           Remove FSB from an MCP client config
   fsb-mcp-server install --native-host [--browser <chrome|edge|brave|chromium>] [--extension-id <id>] Install the selected browser native messaging host
@@ -594,6 +597,15 @@ async function main(): Promise<void> {
       printHelp();
       return;
     case 'install':
+      if (flags.phone === true) {
+        const { installPhone } = await import('./phone/install-phone.js');
+        const code = await installPhone({
+          serial: typeof flags.serial === 'string' ? flags.serial : undefined,
+          apk: typeof flags.apk === 'string' ? flags.apk : undefined,
+        });
+        if (code !== 0) process.exitCode = code;
+        return;
+      }
       await runInstall(flags, productionNativeHostCliOperations);
       return;
     case 'uninstall':
