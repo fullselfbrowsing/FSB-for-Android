@@ -228,7 +228,34 @@ export function attachAuthorization(app: Express, port: number): { close: () => 
     }
   });
 
-  app.use('/oauth', provider.callback());
+  const callback = provider.callback();
+  app.get('/.well-known/oauth-protected-resource', (_req, res) => {
+    res.status(200).type('application/json').json({
+      resource,
+      authorization_servers: [issuer],
+      bearer_methods_supported: ['header'],
+    });
+  });
+  app.get('/.well-known/oauth-protected-resource/mcp', (_req, res) => {
+    res.status(200).type('application/json').json({
+      resource,
+      authorization_servers: [issuer],
+      bearer_methods_supported: ['header'],
+    });
+  });
+  const rewriteAuthorizationServer = (req: Request, res: Response) => {
+    const originalUrl = req.url;
+    req.url = '/.well-known/oauth-authorization-server';
+    callback(req, res, () => {
+      req.url = originalUrl;
+      if (!res.headersSent) {
+        res.status(404).type('application/json').json({ error: 'not_found' });
+      }
+    });
+  };
+  app.get('/.well-known/oauth-authorization-server', rewriteAuthorizationServer);
+  app.get('/.well-known/oauth-authorization-server/oauth', rewriteAuthorizationServer);
+  app.use('/oauth', callback);
   app.all('/mcp', async (req: Request, res: Response) => {
     const header = req.headers.authorization;
     const match = typeof header === 'string' ? /^Bearer\s+(\S+)$/i.exec(header) : null;

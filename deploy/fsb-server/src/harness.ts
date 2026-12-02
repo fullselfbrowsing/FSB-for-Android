@@ -12,12 +12,7 @@ export type Harness = {
   close: () => Promise<void>;
 };
 
-const jsonPaths = [
-  '/.well-known/oauth-protected-resource',
-  '/.well-known/oauth-protected-resource/mcp',
-  '/.well-known/oauth-authorization-server',
-  '/phone',
-];
+const jsonPaths = ['/phone'];
 
 function jsonUnauthorized(_req: Request, res: Response): void {
   res.status(401).type('application/json').json({ error: 'unauthorized' });

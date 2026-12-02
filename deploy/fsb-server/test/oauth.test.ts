@@ -234,4 +234,31 @@ describe('oauth resource server', { concurrency: false }, () => {
       await harness.close();
     }
   });
+
+  test('protected-resource metadata names this server /mcp URL', async () => {
+    const harness = await startHarness();
+    try {
+      const expected = `${harness.url}/mcp`;
+      for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
+        const response = await fetch(`${harness.url}${path}`, { headers: { host: 'evil.example' } });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get('content-type') ?? '', /application\/json/);
+        const body = (await response.json()) as { resource?: string; authorization_servers?: string[] };
+        assert.equal(body.resource, expected);
+        assert.equal(body.resource?.endsWith('/'), false);
+        assert.equal(body.authorization_servers?.[0], `${harness.url}/oauth`);
+        assert.equal(JSON.stringify(body).includes('evil.example'), false);
+      }
+      for (const path of ['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/oauth']) {
+        const response = await fetch(`${harness.url}${path}`);
+        const text = await response.text();
+        assert.equal(response.status, 200, path);
+        assert.equal(/<html|cannot get /i.test(text), false, path);
+        const doc = JSON.parse(text) as { issuer?: string };
+        assert.equal(doc.issuer, `${harness.url}/oauth`);
+      }
+    } finally {
+      await harness.close();
+    }
+  });
 });
