@@ -13,7 +13,7 @@ enum class Effect {
 
 object EffectClassifier {
     private val word = Regex(
-        "\\b(send|pay|purchase|buy|delete|install|permission|confirm|allow|transfer|checkout)\\b",
+        "\\b(send|pay|purchase|buy|delete|install|permission|confirm|allow|transfer|checkout|submit|continue|order|withdraw)\\b",
         RegexOption.IGNORE_CASE,
     )
 
@@ -32,7 +32,9 @@ object EffectClassifier {
             lower.contains("pay") || lower.contains("purchase") || lower.contains("buy") || lower.contains("checkout") -> Effect.Purchase
             lower.contains("delete") -> Effect.Delete
             lower.contains("permission") -> Effect.PermissionGrant
-            lower.contains("confirm") || lower.contains("allow") || lower.contains("transfer") -> Effect.Unsure
+            lower.contains("confirm") || lower.contains("allow") || lower.contains("transfer") ||
+                lower.contains("submit") || lower.contains("continue") || lower.contains("order") ||
+                lower.contains("withdraw") -> Effect.Unsure
             else -> Effect.AccountChange
         }
     }

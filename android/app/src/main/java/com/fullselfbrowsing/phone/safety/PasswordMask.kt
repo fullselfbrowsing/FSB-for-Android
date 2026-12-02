@@ -11,8 +11,13 @@ data class MaskNode(
 )
 
 object PasswordMask {
-    private val otp = Regex("otp|one-time|one time|verification code|\\bpin\\b", RegexOption.IGNORE_CASE)
+    private val otp = Regex(
+        "otp|one-time|one time|verification code|\\bpin\\b|\\bcode\\b|passcode|authenticator|\\bsms\\b|2fa",
+        RegexOption.IGNORE_CASE,
+    )
     private val digits = Regex("^\\d{4,8}$")
+
+    fun looksLikeCode(text: String): Boolean = digits.matches(text.trim())
 
     fun matchesOtp(node: MaskNode): Boolean {
         return listOf(node.text, node.hint, node.contentDescription).any { otp.containsMatchIn(it) }

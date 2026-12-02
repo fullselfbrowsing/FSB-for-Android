@@ -7,12 +7,19 @@ import com.fullselfbrowsing.phone.safety.TypedSecrets
 
 object DomProjector {
     fun project(nodes: List<UiNode>, cap: Int, secrets: TypedSecrets = TypedSecrets()): String {
-        val limited = nodes.take(cap)
-        val otpContext = limited.any { node ->
+        val flat = ArrayList<UiNode>()
+        fun walk(node: UiNode) {
+            if (!WindowFilter.keep(node)) return
+            flat.add(node)
+            node.children.forEach { walk(it) }
+        }
+        nodes.forEach { walk(it) }
+        val limited = flat.take(cap)
+        val otpContext = flat.any { node ->
             PasswordMask.matchesOtp(MaskNode(node.text, node.hint, node.contentDescription))
         }
         val body = limited.joinToString(",") { node ->
-            val masked = PasswordMask.maskNode(node, secrets, otpContext)
+            val masked = PasswordMask.maskNode(node, secrets, otpContext || PasswordMask.looksLikeCode(node.text) && otpContext)
             """{"elementId":"${json(node.resourceId)}","type":"node","text":"${json(masked.text)}","position":"0,0","interactionState":"enabled","accessibilityName":"${json(masked.contentDescription)}","implicitRole":"text","selectors":[]}"""
         }
         return DataMark.wrap("[$body]")

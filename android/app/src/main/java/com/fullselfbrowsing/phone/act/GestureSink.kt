@@ -19,6 +19,7 @@ interface GestureSink {
     fun continueStroke(steps: Int) = Unit
     fun home() = Unit
     fun launch(packageName: String) = Unit
+    fun openUrl(url: String) = Unit
     fun dragRefs(source: String, target: String) = Unit
     fun arm(ref: String?, x: Int = 0, y: Int = 0) = Unit
     fun armDrag(startX: Int, startY: Int, endX: Int, endY: Int, steps: Int) = Unit

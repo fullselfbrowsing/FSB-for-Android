@@ -7,52 +7,77 @@ class ConfirmationGate(
         private set
     var pendingPackage: String? = null
         private set
+    private var pendingRef: String? = null
     private var approvedTool: String? = null
     private var approvedPackage: String? = null
+    private var approvedRef: String? = null
     private var openedAt: Long = 0L
     var onResolved: ((Boolean) -> Unit)? = null
 
     val isPending: Boolean
-        get() {
-            if (pendingTool == null) return false
-            if (now() - openedAt >= TIMEOUT_MS) {
-                clearPending()
-                return false
-            }
-            return true
-        }
+        get() = pendingTool != null && now() - openedAt < TIMEOUT_MS
 
-    fun open(tool: String, packageName: String? = null) {
-        pendingTool = tool
-        pendingPackage = packageName
+    fun refresh(): Boolean {
+        if (pendingTool == null) return false
+        if (now() - openedAt < TIMEOUT_MS) return true
+        clearPending()
         approvedTool = null
         approvedPackage = null
+        approvedRef = null
+        onResolved?.invoke(false)
+        return false
+    }
+
+    fun open(tool: String, packageName: String? = null, ref: String? = null) {
+        pendingTool = tool
+        pendingPackage = packageName
+        pendingRef = ref
+        approvedTool = null
+        approvedPackage = null
+        approvedRef = null
         openedAt = now()
     }
 
     fun resolve(confirm: Boolean) {
         val tool = pendingTool
         val pkg = pendingPackage
+        val ref = pendingRef
         val open = tool != null && now() - openedAt < TIMEOUT_MS
         clearPending()
         if (confirm && open) {
             approvedTool = tool
             approvedPackage = pkg
+            approvedRef = ref
         } else {
             approvedTool = null
             approvedPackage = null
+            approvedRef = null
         }
         onResolved?.invoke(confirm && approvedTool != null)
     }
 
-    fun consumeApproval(tool: String, packageName: String? = null): Boolean {
+    fun matches(tool: String, packageName: String? = null, ref: String? = null): Boolean {
         val approved = approvedTool ?: return false
         if (approved != tool) return false
-        val expected = approvedPackage
-        if (expected != null && packageName != null && expected != packageName) return false
+        val expectedPackage = approvedPackage
+        if (expectedPackage != null && packageName != null && expectedPackage != packageName) return false
+        val expectedRef = approvedRef
+        if (expectedRef != null && ref != null && expectedRef != ref) return false
+        return true
+    }
+
+    fun consumeApproval(tool: String, packageName: String? = null, ref: String? = null): Boolean {
+        if (!matches(tool, packageName, ref)) return false
         approvedTool = null
         approvedPackage = null
+        approvedRef = null
         return true
+    }
+
+    fun clearApproval() {
+        approvedTool = null
+        approvedPackage = null
+        approvedRef = null
     }
 
     fun back() {
@@ -62,6 +87,7 @@ class ConfirmationGate(
     private fun clearPending() {
         pendingTool = null
         pendingPackage = null
+        pendingRef = null
     }
 
     companion object {

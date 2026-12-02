@@ -66,7 +66,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             client.actionHandler = { raw -> dispatchAction(raw) }
             client.perceptionHandler = { raw -> dispatchPerception(raw) }
             client.onConfirmation = { raw ->
-                pendingRaw = raw
+                if (pendingRaw == null) pendingRaw = raw
                 showGate()
             }
             client.onRefusal = { code ->
@@ -87,6 +87,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             tree = { snapshotText() },
             catalog = catalog,
             nodeLookup = { ref -> liveTree.mask(ref) },
+            nodeAt = { x, y -> liveTree.maskAt(x, y) },
+            focusedNode = { liveTree.focusedMask() },
             packageLookup = { ref -> liveTree.packageOf(ref) },
             environment = {
                 val info = foregroundInfo()
@@ -108,6 +110,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             projector = projector,
             recorder = recorder,
             live = { currentFixture() },
+            secrets = secrets,
         )
     }
 
@@ -124,22 +127,25 @@ class PhoneAccessibilityService : AccessibilityService() {
         platformSink.performOn = { ref, action -> liveTree.perform(ref, action) }
         platformSink.boundsOf = { ref -> liveTree.bounds(ref) }
         perception.captureSink = { ScreenshotGrab.grab(this) }
+        perception.sheetVisible = { gateVisible }
         perception.beforeCapture = {
             val info = foregroundInfo()
             perception.packageName = info.packageName
-            perception.secure = liveTree.secureWindow()
             perception.passwordVisible = liveTree.hasSecret()
         }
         supervisor.gate.onResolved = { approved ->
             gateVisible = false
+            com.fullselfbrowsing.phone.shell.ConfirmationActivity.finishIfShowing()
             val raw = pendingRaw
             pendingRaw = null
-            if (approved && raw != null) {
-                val id = EnvelopeCodec.field(raw, "id")
-                if (id != null) {
-                    val result = executor.execute(raw)
-                    bridge.sendResult(id, result.toHandle())
+            val id = raw?.let { EnvelopeCodec.field(it, "id") }
+            if (id != null) {
+                val result = if (approved && raw != null) {
+                    executor.execute(raw).toHandle()
+                } else {
+                    HandleResult(success = false, errorCode = "confirmation_pending")
                 }
+                bridge.sendResult(id, result)
             }
         }
         notifier = AgentNotifier(this, badge)
@@ -351,6 +357,7 @@ private fun ActionResult.toHandle(): HandleResult {
             "status" to status,
             "hadEffect" to hadEffect,
             "errorCode" to errorCode,
+            "change_report" to changeReport,
         ),
     )
 }

@@ -14,8 +14,29 @@ class SafetySupervisor(
         if (action.tool in ABSENT_TOOLS) return Decision.refuse("tool_absent")
         if (selfDisabled) return Decision.refuse("self_disabled")
         if (latch.paused && isMutating(action.tool)) return Decision.refuse("paused")
-        if (gate.isPending && isMutating(action.tool)) return Decision.refuse("confirmation_pending")
-        if (gate.consumeApproval(action.tool, action.packageName)) {
+        if (gate.refresh() && isMutating(action.tool)) return Decision.refuse("confirmation_pending")
+        if (gate.matches(action.tool, action.packageName, action.ref)) {
+            if (action.params["locked"] == true) {
+                gate.clearApproval()
+                selfDisabled = true
+                return Decision.refuse("locked")
+            }
+            if (action.params["pairingLost"] == true) {
+                gate.clearApproval()
+                selfDisabled = true
+                return Decision.refuse("pairing_lost")
+            }
+            if (action.packageName != null && NoGoList.refuses(action.packageName)) {
+                gate.clearApproval()
+                selfDisabled = true
+                return Decision.refuse("no_go")
+            }
+            val approvedNode = action.node
+            if (approvedNode != null && isFill(action.tool) && PasswordMask.matchesOtp(approvedNode)) {
+                gate.clearApproval()
+                return Decision.refuse("otp_refused")
+            }
+            gate.consumeApproval(action.tool, action.packageName, action.ref)
             if (isMutating(action.tool)) sink()
             return Decision.allow()
         }
@@ -43,7 +64,7 @@ class SafetySupervisor(
                 return Decision.refuse("self_disabled")
             }
             HookResult.Unsure -> {
-                gate.open(action.tool, action.packageName)
+                gate.open(action.tool, action.packageName, action.ref)
                 return Decision.refuse("confirmation_pending")
             }
             HookResult.Clear -> Unit
@@ -54,7 +75,7 @@ class SafetySupervisor(
         }
         val effect = EffectClassifier.classify(action.nodeLabel, action.tool)
         if (effect != Effect.Ordinary) {
-            gate.open(action.tool, action.packageName)
+            gate.open(action.tool, action.packageName, action.ref)
             return Decision.refuse("confirmation_pending")
         }
         if (isMutating(action.tool)) sink()
@@ -110,6 +131,7 @@ class PhoneAction(
     val packageName: String? = null,
     val nodeLabel: String? = null,
     val node: MaskNode? = null,
+    val ref: String? = null,
 )
 
 class Decision(val code: String, val success: Boolean) {

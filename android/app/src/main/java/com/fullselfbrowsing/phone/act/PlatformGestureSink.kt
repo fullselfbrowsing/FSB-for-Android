@@ -3,6 +3,7 @@ package com.fullselfbrowsing.phone.act
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Path
 import android.os.Build
 import android.os.Bundle
@@ -170,6 +171,21 @@ class PlatformGestureSink(
 
     override fun home() {
         didPerform = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+    }
+
+    override fun openUrl(url: String) {
+        val parsed = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            null
+        }
+        if (parsed == null || (parsed.scheme != "https" && parsed.scheme != "http")) {
+            didPerform = false
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW, parsed).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        service.startActivity(intent)
+        didPerform = true
     }
 
     override fun launch(packageName: String) {

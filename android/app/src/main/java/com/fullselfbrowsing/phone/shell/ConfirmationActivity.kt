@@ -20,10 +20,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.fullselfbrowsing.phone.safety.ConfirmationGate
+import java.lang.ref.WeakReference
 
 class ConfirmationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        shown = WeakReference(this)
         enableEdgeToEdge()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -44,6 +46,19 @@ class ConfirmationActivity : ComponentActivity() {
                     },
                 )
             }
+        }
+    }
+
+    override fun onDestroy() {
+        if (shown?.get() === this) shown = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private var shown: WeakReference<ConfirmationActivity>? = null
+
+        fun finishIfShowing() {
+            shown?.get()?.finish()
         }
     }
 }

@@ -3,6 +3,8 @@ package com.fullselfbrowsing.phone.act
 import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
 import com.fullselfbrowsing.phone.project.RefTable
+import com.fullselfbrowsing.phone.safety.EffectClassifier
+import com.fullselfbrowsing.phone.safety.Effect
 import com.fullselfbrowsing.phone.safety.MaskNode
 import com.fullselfbrowsing.phone.safety.NoGoList
 import com.fullselfbrowsing.phone.safety.PhoneAction
@@ -24,6 +26,8 @@ class ActionExecutor(
     private val tree: () -> String,
     private val catalog: AppCatalog = AppCatalog(emptyList()),
     private val nodeLookup: (String?) -> MaskNode? = { null },
+    private val nodeAt: (Int, Int) -> MaskNode? = { _, _ -> null },
+    private val focusedNode: () -> MaskNode? = { null },
     private val packageLookup: (String?) -> String? = { null },
     private val environment: () -> ActionEnvironment = { ActionEnvironment() },
     private val secrets: TypedSecrets = TypedSecrets(),
@@ -40,7 +44,11 @@ class ActionExecutor(
             badge.clearActing()
             return ActionResult(success = false, errorCode = "refStale", tool = tool)
         }
-        val looked = nodeLookup(ref)
+        val looked = when (tool) {
+            "cdpClickAt", "cdpDoubleClickAt", "cdpClickAndHold", "cdpScrollAt" -> nodeAt(number(raw, "x"), number(raw, "y"))
+            "pressEnter", "cdpInsertText" -> if (ref.isNullOrBlank()) focusedNode() else nodeLookup(ref)
+            else -> nodeLookup(ref)
+        }
         val env = environment()
         val packageName = packageLookup(ref) ?: env.packageName
         val decision = supervisor.decide(
@@ -50,6 +58,7 @@ class ActionExecutor(
                 packageName = packageName,
                 nodeLabel = looked?.text?.ifBlank { looked.contentDescription },
                 node = looked,
+                ref = ref,
                 params = mapOf(
                     "text" to (EnvelopeCodec.field(raw, "text") ?: ""),
                     "locked" to env.locked,
@@ -88,10 +97,7 @@ class ActionExecutor(
     private fun dispatch(tool: String, raw: String): ActionResult {
         val text = EnvelopeCodec.field(raw, "text") ?: ""
         return when (tool) {
-            "click", "toggleCheckbox" -> {
-                sink.click()
-                ok(tool)
-            }
+            "click", "toggleCheckbox" -> acted(tool) { sink.click() }
             "doubleClick" -> {
                 sink.tapCentre()
                 sink.tapCentre()
@@ -120,14 +126,8 @@ class ActionExecutor(
                 sink.scroll(EnvelopeCodec.field(raw, "direction") != "up")
                 ok(tool)
             }
-            "back" -> {
-                sink.globalBack()
-                ok(tool, status = "sent")
-            }
-            "go_back" -> {
-                sink.globalBack()
-                ok(tool, status = "navigated")
-            }
+            "back" -> acted(tool, status = "sent") { sink.globalBack() }
+            "go_back" -> acted(tool, status = "navigated") { sink.globalBack() }
             "cdpClickAt" -> coordinate(tool, raw, keyModifiers = true) {
                 sink.stroke(number(raw, "x"), number(raw, "y"), 50)
             }
@@ -220,12 +220,26 @@ class ActionExecutor(
 
     private fun launch(tool: String, raw: String): ActionResult {
         val url = EnvelopeCodec.field(raw, "url") ?: ""
-        val packageName = url.removePrefix("app://").substringBefore("/")
-        if (NoGoList.refuses(packageName)) {
+        val http = url.startsWith("http://") || url.startsWith("https://")
+        val packageName = if (http) null else url.removePrefix("app://").substringBefore("/").ifBlank { null }
+        if (packageName != null && NoGoList.refuses(packageName)) {
             return ActionResult(success = false, errorCode = "no_go", tool = tool)
         }
-        sink.launch(packageName)
+        if (EffectClassifier.classify(url, tool) != Effect.Ordinary) {
+            supervisor.gate.open(tool, packageName)
+            return ActionResult(success = false, errorCode = "confirmation_pending", tool = tool)
+        }
+        if (http) sink.openUrl(url) else if (packageName != null) sink.launch(packageName) else {
+            return ActionResult(success = false, errorCode = "not-ready", tool = tool)
+        }
+        if (!sink.performed()) return ActionResult(success = false, errorCode = "not-ready", tool = tool)
         return ok(tool)
+    }
+
+    private fun acted(tool: String, status: String = "ok", block: () -> Unit): ActionResult {
+        block()
+        if (!sink.performed()) return ActionResult(success = false, errorCode = "not-ready", tool = tool)
+        return ok(tool, status = status)
     }
 
     private fun coordinate(tool: String, raw: String, keyModifiers: Boolean, action: () -> Unit): ActionResult {

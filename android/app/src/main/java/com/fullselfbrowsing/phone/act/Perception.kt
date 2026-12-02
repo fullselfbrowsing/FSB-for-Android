@@ -8,6 +8,7 @@ import com.fullselfbrowsing.phone.record.SessionRecorder
 import com.fullselfbrowsing.phone.safety.NoGoList
 import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
+import com.fullselfbrowsing.phone.safety.TypedSecrets
 
 class Perception(
     val supervisor: SafetySupervisor,
@@ -15,6 +16,7 @@ class Perception(
     val projector: Projector = Projector(),
     val recorder: SessionRecorder = SessionRecorder(),
     private val live: (() -> Fixture)? = null,
+    private val secrets: TypedSecrets = TypedSecrets(),
 ) {
     var captures: Int = 0
     var secure: Boolean = false
@@ -23,6 +25,7 @@ class Perception(
     var packageName: String = fixture.packageName
     var captureSink: (() -> String?)? = null
     var beforeCapture: () -> Unit = {}
+    var sheetVisible: () -> Boolean = { false }
 
     fun handle(raw: String): PerceptionResult {
         val type = EnvelopeCodec.field(raw, "type") ?: ""
@@ -45,7 +48,7 @@ class Perception(
         val current = live?.invoke() ?: fixture
         if (type == "mcp:get-dom") {
             val cap = DomProjector.cap(raw)
-            val text = DomProjector.project(current.nodes, cap)
+            val text = DomProjector.project(current.nodes, cap, secrets)
             return PerceptionResult(success = true, text = text, elementCount = minOf(current.nodes.size, cap), cap = cap)
         }
         if (type == "mcp:capture-screenshot" || tool == "capture_screenshot") {
@@ -57,6 +60,9 @@ class Perception(
 
     private fun capture(raw: String): PerceptionResult {
         beforeCapture()
+        if (sheetVisible()) {
+            return PerceptionResult(success = false, errorCode = "capture_refused", text = "")
+        }
         val decision = supervisor.decide(PhoneAction(tool = "capture_screenshot", packageName = packageName))
         if (!decision.success) {
             return PerceptionResult(success = false, errorCode = decision.code, text = "")

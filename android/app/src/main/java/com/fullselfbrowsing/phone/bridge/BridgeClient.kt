@@ -73,27 +73,17 @@ class BridgeClient(
         if (type == "mcp:ping") {
             return HandleResult(success = true, errorCode = null, payload = mapOf("pong" to true))
         }
-        if (type == "mcp:get-page-snapshot") {
-            val context = contextProvider(raw)
-            val decision = supervisor.decide(
-                PhoneAction(
-                    tool = "get_page_snapshot",
-                    frameType = type,
-                    packageName = context.packageName,
-                    params = mapOf("locked" to context.locked, "pairingLost" to context.pairingLost),
-                ),
-            )
-            if (!decision.success) {
-                onRefusal?.invoke(decision.code)
-                return HandleResult(success = false, errorCode = decision.code)
+        if (type == "mcp:get-page-snapshot" || type == "mcp:read-page" || type == "mcp:get-dom" || type == "mcp:capture-screenshot") {
+            val guarded = guardRead(raw, type)
+            if (guarded != null) return guarded
+            if (type == "mcp:get-page-snapshot") {
+                return snapshotProvider?.invoke() ?: HandleResult(success = false, errorCode = "not-ready")
             }
-            if (context.packageName != null && NoGoList.refuses(context.packageName)) {
-                return HandleResult(success = false, errorCode = "no_go")
-            }
-            return snapshotProvider?.invoke() ?: HandleResult(success = false, errorCode = "not-ready")
+            return perceptionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
         }
         if (type == "mcp:execute-action") {
             supervisorSawActionBeforeResult = true
+            val wasPending = supervisor.gate.refresh()
             val context = contextProvider(raw)
             val decision = supervisor.decide(
                 PhoneAction(
@@ -111,8 +101,11 @@ class BridgeClient(
                 ),
             )
             if (!decision.success) {
-                if (decision.code == "confirmation_pending") onConfirmation?.invoke(raw)
-                onRefusal?.invoke(decision.code)
+                if (decision.code == "confirmation_pending" && !wasPending) {
+                    onConfirmation?.invoke(raw)
+                    return HandleResult(success = false, errorCode = decision.code, hold = true)
+                }
+                if (decision.code != "confirmation_pending") onRefusal?.invoke(decision.code)
                 return HandleResult(success = false, errorCode = decision.code)
             }
             lastActionId = EnvelopeCodec.field(raw, "id")
@@ -122,6 +115,26 @@ class BridgeClient(
             return perceptionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
         }
         return HandleResult(success = false, errorCode = "not-ready")
+    }
+
+    private fun guardRead(raw: String, type: String): HandleResult? {
+        val context = contextProvider(raw)
+        val decision = supervisor.decide(
+            PhoneAction(
+                tool = if (type == "mcp:capture-screenshot") "capture_screenshot" else "get_page_snapshot",
+                frameType = type,
+                packageName = context.packageName,
+                params = mapOf("locked" to context.locked, "pairingLost" to context.pairingLost),
+            ),
+        )
+        if (!decision.success) {
+            onRefusal?.invoke(decision.code)
+            return HandleResult(success = false, errorCode = decision.code)
+        }
+        if (context.packageName != null && NoGoList.refuses(context.packageName)) {
+            return HandleResult(success = false, errorCode = "no_go")
+        }
+        return null
     }
 
     fun sendResult(id: String, result: HandleResult) {
@@ -175,6 +188,7 @@ class BridgeClient(
         }
         if (type == "mcp:pong") return
         val result = handle(text)
+        if (result.hold) return
         val id = EnvelopeCodec.field(text, "id") ?: return
         webSocket.send(resultJson(id, result))
     }
@@ -263,6 +277,10 @@ class BridgeClient(
                 is Boolean -> value.toString()
                 is Number -> value.toString()
                 is String -> "\"${EnvelopeCodec.escape(value)}\""
+                is Map<*, *> -> value.entries.joinToString(prefix = "{", postfix = "}") { (key, entry) ->
+                    "\"${EnvelopeCodec.escape(key.toString())}\":${jsonValue(entry)}"
+                }
+                is List<*> -> value.joinToString(prefix = "[", postfix = "]") { jsonValue(it) }
                 else -> "\"${EnvelopeCodec.escape(value.toString())}\""
             }
         }
@@ -279,6 +297,7 @@ class HandleResult(
     val success: Boolean,
     val errorCode: String?,
     val payload: Map<String, Any?> = emptyMap(),
+    val hold: Boolean = false,
 )
 
 interface SocketEvents {

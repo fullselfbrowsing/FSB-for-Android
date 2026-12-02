@@ -12,9 +12,13 @@ class LiveTree(
     private val refs: RefTable,
 ) {
     fun perform(ref: String?, action: (AccessibilityNodeInfo) -> Boolean): Boolean {
-        val key = if (ref.isNullOrBlank()) null else refs.keyFor(ref) ?: return false
         return withRoots { root, windowId, windowType ->
-            val node = if (key == null) firstActionable(root) else find(root, windowId, windowType, key)
+            val node = if (ref.isNullOrBlank()) {
+                focusedEditable(root)
+            } else {
+                val key = refs.keyFor(ref) ?: return@withRoots false
+                find(root, windowId, windowType, key)
+            }
             if (node == null) {
                 false
             } else {
@@ -25,6 +29,12 @@ class LiveTree(
                 }
             }
         }
+    }
+
+    fun focusedMask(): MaskNode? = copyMask { root, _, _ -> focusedEditable(root) }
+
+    fun maskAt(x: Int, y: Int): MaskNode? = copyMask { root, windowId, windowType ->
+        nodeAt(root, windowId, windowType, x, y)
     }
 
     fun mask(ref: String?): MaskNode? {
@@ -83,35 +93,46 @@ class LiveTree(
     }
 
     fun hasSecret(): Boolean {
+        var labeled = false
+        var digits = false
         var secret = false
         withRoots { root, windowId, windowType ->
-            secret = secret || containsSecret(root, windowId, windowType)
+            val scan = scanSecret(root, windowId, windowType)
+            secret = secret || scan.secret
+            labeled = labeled || scan.labeled
+            digits = digits || scan.digits
             false
         }
-        return secret
+        return secret || (labeled && digits)
     }
 
-    private fun containsSecret(node: AccessibilityNodeInfo, windowId: Int, windowType: Int): Boolean {
+    private class SecretScan(val secret: Boolean, val labeled: Boolean, val digits: Boolean)
+
+    private fun scanSecret(node: AccessibilityNodeInfo, windowId: Int, windowType: Int): SecretScan {
         val identity = WindowMapper.identity(node, windowId, windowType)
-        if (identity.password || PasswordMask.matchesOtp(MaskNode(identity.text, identity.hint, identity.contentDescription))) {
-            return true
-        }
+        val mask = MaskNode(identity.text, identity.hint, identity.contentDescription, identity.password)
+        var secret = identity.password || PasswordMask.matchesOtp(mask)
+        var labeled = PasswordMask.matchesOtp(mask)
+        var digits = PasswordMask.looksLikeCode(identity.text)
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             try {
-                if (containsSecret(child, windowId, windowType)) return true
+                val nested = scanSecret(child, windowId, windowType)
+                secret = secret || nested.secret
+                labeled = labeled || nested.labeled
+                digits = digits || nested.digits
             } finally {
                 child.recycle()
             }
         }
-        return false
+        return SecretScan(secret, labeled, digits)
     }
 
-    private fun firstActionable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (node.isClickable || node.isEditable || node.isScrollable) return node
+    private fun focusedEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isFocused && node.isEditable) return node
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
-            val found = firstActionable(child)
+            val found = focusedEditable(child)
             if (found != null) {
                 if (found !== child) child.recycle()
                 return found
@@ -119,6 +140,54 @@ class LiveTree(
             child.recycle()
         }
         return null
+    }
+
+    private fun nodeAt(
+        node: AccessibilityNodeInfo,
+        windowId: Int,
+        windowType: Int,
+        x: Int,
+        y: Int,
+    ): AccessibilityNodeInfo? {
+        var found: AccessibilityNodeInfo? = null
+        val identity = WindowMapper.identity(node, windowId, windowType)
+        val bounds = identity.bounds
+        val hit = x in bounds.left..bounds.right && y in bounds.top..bounds.bottom
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            val nested = nodeAt(child, windowId, windowType, x, y)
+            if (nested != null) {
+                if (found != null && found !== node) found.recycle()
+                found = nested
+                if (nested !== child) child.recycle()
+            } else {
+                child.recycle()
+            }
+        }
+        if (found != null) return found
+        return if (hit) node else null
+    }
+
+    private fun copyMask(
+        pick: (AccessibilityNodeInfo, Int, Int) -> AccessibilityNodeInfo?,
+    ): MaskNode? {
+        var found: MaskNode? = null
+        withRoots { root, windowId, windowType ->
+            val node = pick(root, windowId, windowType) ?: return@withRoots false
+            try {
+                val identity = WindowMapper.identity(node, windowId, windowType)
+                found = MaskNode(
+                    text = identity.text,
+                    hint = identity.hint,
+                    contentDescription = identity.contentDescription,
+                    password = identity.password,
+                )
+                true
+            } finally {
+                if (node !== root) node.recycle()
+            }
+        }
+        return found
     }
 
     private fun find(
