@@ -1,27 +1,103 @@
 package com.fullselfbrowsing.phone.safety
 
-class SafetySupervisor {
-    fun decide(action: PhoneAction, sink: () -> Unit = {}): Decision = Decision.allow()
+class SafetySupervisor(
+    val gate: ConfirmationGate = ConfirmationGate(),
+    val latch: PauseLatch = PauseLatch(),
+) {
+    var selfDisabled: Boolean = false
+
+    fun decide(action: PhoneAction, sink: () -> Unit = {}): Decision {
+        val ignoredConfirmed = action.params["confirmed"]
+        if (ignoredConfirmed != null) {
+            // A model-set confirmed field is not an approval.
+        }
+        if (action.tool in ABSENT_TOOLS) return Decision.refuse("tool_absent")
+        if (selfDisabled) return Decision.refuse("self_disabled")
+        if (latch.paused && isMutating(action.tool)) return Decision.refuse("paused")
+        if (gate.isPending && isMutating(action.tool)) return Decision.refuse("confirmation_pending")
+        val packageName = action.packageName
+        if (packageName != null && NoGoList.refuses(packageName)) {
+            selfDisabled = true
+            return Decision.refuse("no_go")
+        }
+        if (action.params["advancedProtection"] == true) {
+            selfDisabled = true
+            return Decision.refuse("advanced_protection")
+        }
+        if (action.params["locked"] == true) {
+            selfDisabled = true
+            return Decision.refuse("locked")
+        }
+        if (action.params["pairingLost"] == true) {
+            selfDisabled = true
+            return Decision.refuse("pairing_lost")
+        }
+        val phrase = listOfNotNull(action.nodeLabel, action.params["text"] as? String).joinToString(" ")
+        when (InjectionHook.classify(phrase)) {
+            HookResult.Flag, HookResult.Unsure -> {
+                selfDisabled = true
+                return Decision.refuse("self_disabled")
+            }
+            HookResult.Clear -> Unit
+        }
+        val node = action.node
+        if (node != null && isFill(action.tool) && PasswordMask.matchesOtp(node)) {
+            return Decision.refuse("otp_refused")
+        }
+        val effect = EffectClassifier.classify(action.nodeLabel, action.tool)
+        if (effect != Effect.Ordinary) {
+            gate.open(action.tool)
+            return Decision.refuse("confirmation_pending")
+        }
+        if (isMutating(action.tool)) sink()
+        return Decision.allow()
+    }
+
+    fun exposesConfirmedParameter(): Boolean = false
+
+    private fun isFill(tool: String): Boolean = tool == "type_text" || tool == "insert_text" || tool == "ime_commit"
+
+    private fun isMutating(tool: String): Boolean = tool !in READS
+
+    companion object {
+        val ABSENT_TOOLS = setOf(
+            "hover",
+            "drop_file",
+            "upload_file",
+            "execute_js",
+            "set_attribute",
+            "fill_sheet",
+            "read_sheet",
+            "search",
+            "go_forward",
+            "refresh",
+            "run_task",
+            "stop_task",
+            "get_task_status",
+        )
+        private val READS = setOf(
+            "get_page_snapshot",
+            "read_page",
+            "get_text",
+            "get_attribute",
+            "get_dom_snapshot",
+            "list_tabs",
+        )
+    }
 }
 
 class PhoneAction(
     val tool: String,
+    val frameType: String = "",
     val params: Map<String, Any?> = emptyMap(),
     val packageName: String? = null,
     val nodeLabel: String? = null,
     val node: MaskNode? = null,
 )
 
-class Decision private constructor(val code: String, val success: Boolean) {
+class Decision(val code: String, val success: Boolean) {
     companion object {
         fun allow() = Decision("allow", true)
+        fun refuse(code: String) = Decision(code, false)
     }
 }
-
-class MaskNode(
-    val text: String,
-    val hint: String = "",
-    val contentDescription: String = "",
-    val password: Boolean = false,
-    val kept: Boolean = true,
-)

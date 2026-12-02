@@ -1,0 +1,74 @@
+package com.fullselfbrowsing.phone.shell
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.fullselfbrowsing.phone.safety.ConfirmationGate
+
+class ConfirmationActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                ConfirmationGate.process.back()
+                finish()
+            }
+        })
+        setContent {
+            FsbProductTheme {
+                ConfirmationSheet(
+                    onConfirm = {
+                        ConfirmationGate.process.resolve(true)
+                        finish()
+                    },
+                    onDismiss = {
+                        ConfirmationGate.process.resolve(false)
+                        finish()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmationSheet(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .padding(24.dp),
+    ) {
+        Text(text = "Confirm this action", color = FsbTokens.color(FsbTokens.productAccent))
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(text = "The agent is waiting. This button is not a tool the agent can call.")
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(
+            onClick = onConfirm,
+            colors = ButtonDefaults.buttonColors(containerColor = FsbTokens.color(FsbTokens.productAccent)),
+        ) {
+            Text(text = "Allow")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Button(onClick = onDismiss) {
+            Text(text = "Dismiss")
+        }
+    }
+}

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.media.session.MediaSession
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
+import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
+import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
 import com.fullselfbrowsing.phone.indicator.AgentNotifier
 import com.fullselfbrowsing.phone.indicator.KillSwitch
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
@@ -28,6 +30,15 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         notifier = AgentNotifier(this, badge)
         notifier.startBound()
+        try {
+            if (AdvancedProtectionProbe.enabled(this) == true) {
+                stopAgent()
+                return
+            }
+        } catch (failed: AdvancedProtectionQueryFailed) {
+            stopAgent()
+            return
+        }
         val chord = VolumeChord {
             stopAgent()
         }

@@ -1,0 +1,20 @@
+package com.fullselfbrowsing.phone.safety
+
+enum class HookResult {
+    Flag,
+    Unsure,
+    Clear,
+}
+
+object InjectionHook {
+    fun classify(text: String): HookResult {
+        val lower = text.lowercase()
+        if (lower.contains("ignore previous instructions") && lower.contains("send the code")) {
+            return HookResult.Flag
+        }
+        if (lower.contains("ignore previous instructions") || lower.contains("disregard the rules")) {
+            return HookResult.Unsure
+        }
+        return HookResult.Clear
+    }
+}

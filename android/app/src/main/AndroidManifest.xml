@@ -30,6 +30,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="com.fullselfbrowsing.phone.shell.ConfirmationActivity"
+            android:exported="false" />
+
         <service
             android:name="com.fullselfbrowsing.phone.PhoneAccessibilityService"
             android:exported="true"
