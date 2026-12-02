@@ -33,7 +33,12 @@ describe('device disconnect', { concurrency: false }, () => {
         arguments: { ref: 'e1', note: 'secret-marker', image: 'ffd8' },
         id: 7,
       });
-      await phone.received;
+      await Promise.race([
+        phone.received,
+        new Promise<void>((_, reject) => {
+          setTimeout(() => reject(new Error('phone did not receive a gesture frame')), 2000);
+        }),
+      ]);
       const closedAt = Date.now();
       phone.socket.close();
       const response = await Promise.race([

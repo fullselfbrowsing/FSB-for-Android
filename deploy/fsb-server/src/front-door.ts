@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import {
   McpServer,
@@ -11,6 +12,9 @@ import { getOAuthProtectedResourceMetadataUrl as expressMetadataUrl, requireBear
 import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '@modelcontextprotocol/node';
 import express, { type Express, type Request, type Response } from 'express';
 import { verifier } from './oauth.ts';
+import { dispatchTool } from '../../../vendor/fsb/mcp/src/relay/dispatch.ts';
+
+const relayCall = new AsyncLocalStorage<{ handle: string }>();
 
 type RelaySession = {
   transport: NodeStreamableHTTPServerTransport;
@@ -26,6 +30,17 @@ export function buildRelayServer(): McpServer {
     description: 'Check that the relay is answering.',
     annotations: { readOnlyHint: true },
   }, async () => ({ content: [{ type: 'text', text: 'pong' }] }));
+  server.registerTool('click', {
+    title: 'Click',
+    description: 'Click a ref on the phone.',
+  }, async (args) => {
+    const handle = relayCall.getStore()?.handle ?? randomUUID();
+    const result = await dispatchTool('click', args as Record<string, unknown>, handle);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(result) }],
+      isError: result.success === false,
+    };
+  });
   return server;
 }
 
@@ -83,7 +98,17 @@ export function attachFrontDoor(app: Express, port: number): void {
   const modern = toNodeHandler(createMcpHandler(buildRelayServer, { legacy: 'reject' }));
   const json = express.json({ limit: '1mb' });
 
-  app.post('/mcp', json, auth, async (req: Request, res: Response) => {
+  app.post('/mcp', json, auth, (req: Request, res: Response) => {
+    const header = req.header('idempotency-key')?.trim();
+    const body = req.body as { id?: unknown } | undefined;
+    const bodyId = typeof body?.id === 'string' || typeof body?.id === 'number' ? String(body.id) : undefined;
+    const handle = header || bodyId || randomUUID();
+    relayCall.run({ handle }, () => {
+      void routePost(req, res);
+    });
+  });
+
+  async function routePost(req: Request, res: Response): Promise<void> {
     try {
       const probe = await toWebRequest(req, req.body);
       if (await isLegacyRequest(probe)) {
@@ -100,7 +125,7 @@ export function attachFrontDoor(app: Express, port: number): void {
         });
       }
     }
-  });
+  }
   app.get('/mcp', auth, (req: Request, res: Response) => {
     void handleLegacy(req, res);
   });

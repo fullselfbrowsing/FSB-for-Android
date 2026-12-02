@@ -95,6 +95,7 @@ export async function modernToolCall(
     accept: 'application/json, text/event-stream',
     'mcp-protocol-version': '2026-07-28',
     'mcp-method': 'tools/call',
+    'mcp-name': input.name,
   };
   if (input.idempotencyKey) headers['idempotency-key'] = input.idempotencyKey;
   return fetch(`${harness.url}/mcp`, {

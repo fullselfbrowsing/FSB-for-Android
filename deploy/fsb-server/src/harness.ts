@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import express, { type Request, type Response } from 'express';
+import { acceptDeviceUpgrade } from './device-socket.ts';
 import { attachFrontDoor } from './front-door.ts';
 import { attachAuthorization } from './oauth.ts';
 
@@ -46,10 +47,10 @@ export async function startHarness(): Promise<Harness> {
   });
 
   const server = createServer(app);
-  server.on('upgrade', (req: IncomingMessage, socket: Duplex, _head: Buffer) => {
-    const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-    if (path === '/device') {
-      rejectUpgrade(socket, 401);
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/device') {
+      acceptDeviceUpgrade(req, socket, head, url);
       return;
     }
     rejectUpgrade(socket, 404);
