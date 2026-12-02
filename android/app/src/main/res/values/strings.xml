@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Lets a nearby coding agent read the screen and perform the gestures you allow.</string>
+</resources>

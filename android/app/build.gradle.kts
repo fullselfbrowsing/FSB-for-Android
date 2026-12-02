@@ -50,3 +50,14 @@ dependencies {
 tasks.withType<Test>().configureEach {
     systemProperty("fsb.repo.root", rootProject.projectDir.parentFile.absolutePath)
 }
+
+val checkForbidden = tasks.register<Exec>("checkForbidden") {
+    workingDir = rootProject.projectDir
+    commandLine("node", "check-forbidden.mjs")
+}
+
+tasks.configureEach {
+    if (name == "check" || name == "testDebugUnitTest") {
+        dependsOn(checkForbidden)
+    }
+}
