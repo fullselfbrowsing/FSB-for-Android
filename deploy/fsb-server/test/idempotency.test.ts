@@ -103,7 +103,7 @@ describe('invocation idempotency', { concurrency: false }, () => {
         idempotencyKey: 'same-handle',
       });
       assert.equal(first.status, 200);
-      const firstText = await first.text();
+      const firstResult = toolResult(await first.text());
       assert.equal(phone.frames.length, 1);
 
       const second = await modernToolCall(harness, token, {
@@ -112,9 +112,9 @@ describe('invocation idempotency', { concurrency: false }, () => {
         id: 12,
         idempotencyKey: 'same-handle',
       });
-      const secondText = await second.text();
+      const secondResult = toolResult(await second.text());
       assert.equal(phone.frames.length, 1);
-      assert.equal(secondText, firstText);
+      assert.equal(secondResult, firstResult);
 
       const third = await modernToolCall(harness, token, {
         name: 'click',
@@ -129,6 +129,14 @@ describe('invocation idempotency', { concurrency: false }, () => {
     }
   });
 });
+
+function toolResult(body: string): string {
+  const payload = body.includes('\ndata:')
+    ? body.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).find((line) => line.startsWith('{')) ?? body
+    : body;
+  const parsed = JSON.parse(payload) as { result?: { content?: Array<{ text?: string }> } };
+  return parsed.result?.content?.[0]?.text ?? payload;
+}
 
 async function pair(harness: Harness, token: string): Promise<{ socket: WebSocket; paired: string }> {
   const socket = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
