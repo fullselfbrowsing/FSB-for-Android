@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { startHarness, type Harness } from '../src/harness.ts';
+import { mintPairingToken } from '../../../vendor/fsb/mcp/src/relay/device-hub.ts';
+import { accessToken, modernToolCall } from './mcp-client.ts';
+
+process.env.FSB_OIDC_COOKIE_KEYS = 'test-cookie-key-not-committed';
+
+const relayRoot = fileURLToPath(new URL('../../../vendor/fsb/mcp/src/relay/', import.meta.url));
+
+function walk(dir: string, files: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) walk(path, files);
+    else files.push(path);
+  }
+  return files;
+}
+
+describe('invocation idempotency', { concurrency: false }, () => {
+  test('relay modules do not import v2 packages or subclass the bridge', () => {
+    for (const path of walk(relayRoot)) {
+      const text = readFileSync(path, 'utf8');
+      assert.equal(text.includes('@modelcontextprotocol/server'), false, path);
+      assert.equal(text.includes('@modelcontextprotocol/node'), false, path);
+      assert.equal(text.includes('zod/v4'), false, path);
+      assert.equal(text.includes('WebSocketBridge'), false, path);
+    }
+  });
+
+  test('a pairing token is consumed once and a device secret is not an MCP token', async () => {
+    const harness = await startHarness();
+    try {
+      const minted = mintPairingToken();
+      const first = await pair(harness, minted.token);
+      const paired = JSON.parse(first.paired) as { type?: string; payload?: { deviceId?: string; secret?: string; expiresAt?: number } };
+      assert.equal(paired.type, 'device:paired');
+      assert.equal(typeof paired.payload?.deviceId, 'string');
+      assert.equal(typeof paired.payload?.secret, 'string');
+      assert.equal(typeof paired.payload?.expiresAt, 'number');
+      first.socket.close();
+
+      const second = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
+      const rejected = new Promise<boolean>((resolve) => {
+        second.addEventListener('open', () => {
+          second.send(JSON.stringify({ id: 'pair-2', type: 'device:pair', payload: { token: minted.token } }));
+        });
+        second.addEventListener('message', (event) => {
+          resolve(String(event.data).includes('device:paired'));
+        });
+        second.addEventListener('close', () => resolve(false));
+      });
+      assert.equal(await rejected, false);
+
+      const mcp = await accessToken(harness);
+      const deviceBearer = await fetch(`${harness.url}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${paired.payload?.secret}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+      assert.equal(deviceBearer.status, 401);
+
+      const upgrade = new WebSocket(`ws://127.0.0.1:${harness.port}/device?access_token=${encodeURIComponent(mcp)}`);
+      const upgraded = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 1000);
+        upgrade.addEventListener('open', () => {
+          upgrade.send(JSON.stringify({ id: 'auth', type: 'device:auth', payload: { secret: mcp } }));
+        });
+        upgrade.addEventListener('message', (event) => {
+          clearTimeout(timer);
+          resolve(String(event.data).includes('device:paired') || String(event.data).includes('device:authenticated'));
+        });
+        upgrade.addEventListener('close', () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+        upgrade.addEventListener('error', () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+      });
+      assert.equal(upgraded, false);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the same handle does not gesture twice and a new id may', async () => {
+    const harness = await startHarness();
+    try {
+      const phone = await answeringPhone(harness);
+      const token = await accessToken(harness);
+      const first = await modernToolCall(harness, token, {
+        name: 'click',
+        arguments: { ref: 'e1' },
+        id: 11,
+        idempotencyKey: 'same-handle',
+      });
+      assert.equal(first.status, 200);
+      const firstText = await first.text();
+      assert.equal(phone.frames.length, 1);
+
+      const second = await modernToolCall(harness, token, {
+        name: 'click',
+        arguments: { ref: 'e1' },
+        id: 12,
+        idempotencyKey: 'same-handle',
+      });
+      const secondText = await second.text();
+      assert.equal(phone.frames.length, 1);
+      assert.equal(secondText, firstText);
+
+      const third = await modernToolCall(harness, token, {
+        name: 'click',
+        arguments: { ref: 'e1' },
+        id: 13,
+      });
+      await third.text();
+      assert.equal(phone.frames.length, 2);
+      phone.socket.close();
+    } finally {
+      await harness.close();
+    }
+  });
+});
+
+async function pair(harness: Harness, token: string): Promise<{ socket: WebSocket; paired: string }> {
+  const socket = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
+  await new Promise<void>((resolve, reject) => {
+    socket.addEventListener('open', () => resolve(), { once: true });
+    socket.addEventListener('error', () => reject(new Error('socket failed')), { once: true });
+  });
+  const paired = new Promise<string>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('pair timed out')), 2000);
+    socket.addEventListener('message', (event) => {
+      clearTimeout(timer);
+      resolve(String(event.data));
+    }, { once: true });
+  });
+  socket.send(JSON.stringify({ id: 'pair', type: 'device:pair', payload: { token } }));
+  return { socket, paired: await paired };
+}
+
+async function answeringPhone(harness: Harness): Promise<{ socket: WebSocket; frames: string[] }> {
+  const minted = mintPairingToken();
+  const { socket } = await pair(harness, minted.token);
+  const frames: string[] = [];
+  socket.addEventListener('message', (event) => {
+    const text = String(event.data);
+    const message = JSON.parse(text) as { id?: string; type?: string };
+    if (typeof message.type === 'string' && message.type.startsWith('mcp:')) {
+      frames.push(text);
+      socket.send(JSON.stringify({
+        id: message.id,
+        type: 'mcp:result',
+        payload: { success: true, echoed: message.id },
+      }));
+    }
+  });
+  return { socket, frames };
+}
