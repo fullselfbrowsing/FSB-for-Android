@@ -13,4 +13,11 @@ interface GestureSink {
     fun scroll(forward: Boolean)
     fun globalBack()
     fun cancelInFlight()
+    fun stroke(x: Int, y: Int, durationMs: Long) = Unit
+    fun drag(startX: Int, startY: Int, endX: Int, endY: Int) = Unit
+    fun scrollAt(x: Int, y: Int, deltaX: Int, deltaY: Int) = Unit
+    fun continueStroke(steps: Int) = Unit
+    fun home() = Unit
+    fun launch(packageName: String) = Unit
+    fun dragRefs(source: String, target: String) = Unit
 }

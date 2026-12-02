@@ -3,6 +3,7 @@ package com.fullselfbrowsing.phone.act
 import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
 import com.fullselfbrowsing.phone.project.RefTable
+import com.fullselfbrowsing.phone.safety.NoGoList
 import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 
@@ -13,6 +14,7 @@ class ActionExecutor(
     private val badge: OverlayBadge,
     private val sdk: Int,
     private val tree: () -> String,
+    private val catalog: AppCatalog = AppCatalog(emptyList()),
 ) {
     val logSink = StringBuilder()
     private var watch = StuckWatch()
@@ -30,9 +32,10 @@ class ActionExecutor(
             badge.clearActing()
             return ActionResult(success = false, errorCode = "refStale", tool = tool)
         }
-        if (tool != lastTool) {
+        val watchKey = tool + "|" + (EnvelopeCodec.field(raw, "url") ?: "")
+        if (watchKey != lastTool) {
             watch = StuckWatch()
-            lastTool = tool
+            lastTool = watchKey
         }
         val stuck = watch.note(tree())
         if (stuck == "force-stop" || stuck == "stuck") {
@@ -95,6 +98,61 @@ class ActionExecutor(
                 sink.globalBack()
                 ok(tool, status = "navigated")
             }
+            "cdpClickAt" -> coordinate(tool, raw, keyModifiers = true) {
+                sink.stroke(number(raw, "x"), number(raw, "y"), 50)
+            }
+            "cdpDoubleClickAt" -> coordinate(tool, raw, keyModifiers = false) {
+                sink.stroke(number(raw, "x"), number(raw, "y"), 40)
+            }
+            "cdpDrag" -> coordinate(tool, raw, keyModifiers = true) {
+                sink.drag(number(raw, "startX"), number(raw, "startY"), number(raw, "endX"), number(raw, "endY"))
+            }
+            "cdpScrollAt" -> {
+                sink.scrollAt(number(raw, "x"), number(raw, "y"), number(raw, "deltaX"), number(raw, "deltaY"))
+                ok(tool)
+            }
+            "cdpDragVariableSpeed" -> {
+                val steps = number(raw, "steps")
+                val delay = number(raw, "maxDelayMs").toLong()
+                if (steps > 20 || delay > 60_000L) {
+                    return ActionResult(success = false, errorCode = "stroke_cap", tool = tool)
+                }
+                sink.continueStroke(steps)
+                ok(tool)
+            }
+            "dragdrop" -> {
+                val source = EnvelopeCodec.field(raw, "sourceRef") ?: ""
+                val target = EnvelopeCodec.field(raw, "targetRef") ?: ""
+                if (refs.resolve(source) == "refStale" || refs.resolve(target) == "refStale") {
+                    return ActionResult(success = false, errorCode = "refStale", tool = tool)
+                }
+                sink.dragRefs(source, target)
+                ok(tool)
+            }
+            "keyPress" -> {
+                if (flag(raw, "ctrlKey") || flag(raw, "shiftKey") || flag(raw, "altKey")) {
+                    return ActionResult(success = false, errorCode = "dropped_modifier", tool = tool)
+                }
+                ok(tool, status = EnvelopeCodec.field(raw, "key") ?: "")
+            }
+            "rightClick", "selectOption" -> {
+                sink.click()
+                ok(tool)
+            }
+            "scrollToTop", "scrollToBottom", "scrollToElement" -> {
+                sink.scroll(tool != "scrollToTop")
+                ok(tool)
+            }
+            "navigate", "open_tab" -> launch(tool, raw)
+            "switch_tab" -> {
+                val tab = EnvelopeCodec.field(raw, "tabId") ?: ""
+                sink.launch(tab)
+                ok(tool, status = tab)
+            }
+            "close_tab" -> {
+                sink.home()
+                ok(tool, status = "went home")
+            }
             else -> ActionResult(success = false, errorCode = "not-ready", tool = tool, status = "not-ready")
         }
     }
@@ -106,6 +164,44 @@ class ActionExecutor(
             return ok(tool)
         }
         return ActionResult(success = false, errorCode = "ime_unavailable", tool = tool)
+    }
+
+    fun handle(raw: String): ActionResult {
+        val type = EnvelopeCodec.field(raw, "type") ?: ""
+        if (type == "mcp:get-tabs") {
+            val names = catalog.list().joinToString(" ") { "${it.packageName} ${it.label}" }
+            return ActionResult(success = true, tool = "list_tabs", status = "MAIN LAUNCHER $names")
+        }
+        return execute(raw)
+    }
+
+    private fun launch(tool: String, raw: String): ActionResult {
+        val url = EnvelopeCodec.field(raw, "url") ?: ""
+        val packageName = url.removePrefix("app://").substringBefore("/")
+        if (NoGoList.refuses(packageName)) {
+            return ActionResult(success = false, errorCode = "no_go", tool = tool)
+        }
+        sink.launch(packageName)
+        return ok(tool)
+    }
+
+    private fun coordinate(tool: String, raw: String, keyModifiers: Boolean, action: () -> Unit): ActionResult {
+        val dropped = if (keyModifiers) {
+            flag(raw, "ctrlKey") || flag(raw, "shiftKey") || flag(raw, "altKey")
+        } else {
+            flag(raw, "ctrl") || flag(raw, "shift") || flag(raw, "alt")
+        }
+        if (dropped) return ActionResult(success = false, errorCode = "dropped_modifier", tool = tool)
+        action()
+        return ok(tool)
+    }
+
+    private fun flag(raw: String, name: String): Boolean {
+        return Regex(""""$name"\s*:\s*true""").containsMatchIn(raw)
+    }
+
+    private fun number(raw: String, name: String): Int {
+        return EnvelopeCodec.field(raw, name)?.toIntOrNull() ?: 0
     }
 
     private fun needsRef(tool: String): Boolean = tool in REF_KEYED

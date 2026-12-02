@@ -2,6 +2,7 @@ package com.fullselfbrowsing.phone.act
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.view.accessibility.AccessibilityNodeInfo
 
 class PlatformGestureSink(
@@ -31,5 +32,14 @@ class PlatformGestureSink(
     fun dispatch(gesture: GestureDescription, strokes: Int, durationMs: Long): Boolean {
         if (strokes > 20 || durationMs > 60_000L) return false
         return service.dispatchGesture(gesture, null, null)
+    }
+
+    fun continued(
+        first: GestureDescription.StrokeDescription,
+        next: Path,
+        durationMs: Long,
+    ): GestureDescription.StrokeDescription {
+        if (durationMs > 60_000L) return first
+        return first.continueStroke(next, 0, durationMs, false)
     }
 }

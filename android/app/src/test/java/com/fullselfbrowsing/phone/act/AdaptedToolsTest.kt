@@ -29,8 +29,9 @@ class AdaptedToolsTest {
         val key = harness.executor.execute(frame("keyPress", """{"key":"enter","ctrlKey":true}"""))
         assertEquals("dropped_modifier", key.errorCode)
         assertEquals(0, harness.sink.keyTaps)
+        val strokes = harness.sink.strokes
         val snake = harness.executor.execute(frame("click_at", """{"ref":"e1"}"""))
-        assertEquals(1, harness.sink.strokes)
+        assertEquals(strokes, harness.sink.strokes)
         assertFalse(snake.success)
     }
 
