@@ -15,7 +15,8 @@ import { registerCapabilityTools } from './tools/capabilities.js';
 import { registerResources } from './resources/index.js';
 import { registerPrompts } from './prompts/index.js';
 import { registerPhonePrompts } from './phone/phone-prompts.js';
-import { isPhoneAdvertised } from './phone/tool-surface.js';
+import { isPhoneAdvertised, isRemoteAdvertised } from './phone/tool-surface.js';
+import { registerRemoteLongAction } from './relay/long-action.js';
 import { registerBackTool } from './phone/back-tool.js';
 import { setPhoneWording } from './phone/wording.js';
 
@@ -31,6 +32,7 @@ type RuntimeOptions = {
   queue?: TaskQueue;
   agentScope?: AgentScope;
   phone?: boolean;
+  remote?: boolean;
 };
 
 export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
@@ -41,8 +43,9 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   setPhoneWording(options.phone === true);
   if (options.phone === true) {
     const original = server.tool.bind(server);
+    const allow = options.remote === true ? isRemoteAdvertised : isPhoneAdvertised;
     server.tool = ((name: string, ...args: unknown[]) => {
-      if (!isPhoneAdvertised(name)) return undefined;
+      if (!allow(name)) return undefined;
       return original(name, ...(args as []));
     }) as typeof server.tool;
   }
@@ -64,7 +67,16 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   registerObservabilityTools(server, bridge, queue, agentScope);
   registerVaultTools(server, bridge, queue, agentScope);
   registerCapabilityTools(server, bridge, queue, agentScope);
-  registerAutopilotTools(server, bridge, queue, agentScope);
+  if (options.phone === true && options.remote === true) {
+    registerRemoteLongAction((tool) => {
+      server.tool(tool.name, tool.description, async (args: Record<string, unknown>) => {
+        const result = await tool.call(args, `${tool.name}-${Date.now()}`);
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+      });
+    });
+  } else {
+    registerAutopilotTools(server, bridge, queue, agentScope);
+  }
   registerResources(server, bridge);
   if (options.phone === true) registerPhonePrompts(server);
   else registerPrompts(server);

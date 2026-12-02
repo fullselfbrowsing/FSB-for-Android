@@ -33,6 +33,7 @@ async function send(bindingId: string, name: string, args: Record<string, unknow
   }
   const params = { ...args };
   delete params.mcpReq;
+  delete params.http;
   const type = reads[name] ?? 'mcp:execute-action';
   const payload = type === 'mcp:execute-action' ? { tool: name, params } : params;
   const result = await dispatchFrame({

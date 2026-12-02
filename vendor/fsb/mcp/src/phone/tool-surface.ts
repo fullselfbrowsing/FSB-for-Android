@@ -86,8 +86,15 @@ const hidden = new Set<string>(HIDDEN_PHONE_TOOLS);
 const later = new Set<string>(LATER_PHONE_TOOLS);
 const allow = new Set<string>(PHONE_ALLOWLIST);
 
+const remoteLong = new Set<string>(['run_task', 'stop_task', 'get_task_status']);
+
 export function isPhoneAdvertised(name: string): boolean {
   return allow.has(name) && !hidden.has(name) && !later.has(name);
+}
+
+export function isRemoteAdvertised(name: string): boolean {
+  if (remoteLong.has(name)) return true;
+  return isPhoneAdvertised(name);
 }
 
 export function advertisedPhoneTools(registered: readonly string[]): string[] {

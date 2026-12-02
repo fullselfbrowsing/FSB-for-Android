@@ -11,8 +11,9 @@ import {
 import { getOAuthProtectedResourceMetadataUrl as expressMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
 import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '@modelcontextprotocol/node';
 import express, { type Express, type Request, type Response } from 'express';
+import { z } from 'zod/v4';
 import { verifier } from './oauth.ts';
-import { dispatchTool } from '../../../vendor/fsb/mcp/src/relay/dispatch.ts';
+import { registerRemoteLongAction } from '../../../vendor/fsb/mcp/src/relay/long-action.js';
 
 const relayCall = new AsyncLocalStorage<{ handle: string }>();
 
@@ -30,16 +31,26 @@ export function buildRelayServer(): McpServer {
     description: 'Check that the relay is answering.',
     annotations: { readOnlyHint: true },
   }, async () => ({ content: [{ type: 'text', text: 'pong' }] }));
-  server.registerTool('click', {
-    title: 'Click',
-    description: 'Click a ref on the phone.',
-  }, async (args) => {
-    const handle = relayCall.getStore()?.handle ?? randomUUID();
-    const result = await dispatchTool('click', args as Record<string, unknown>, handle);
-    return {
-      content: [{ type: 'text', text: JSON.stringify(result) }],
-      isError: result.success === false,
-    };
+  registerRemoteLongAction((tool) => {
+    server.registerTool(tool.name, {
+      title: tool.title,
+      description: tool.description,
+      annotations: {
+        title: tool.title,
+        ...(tool.readOnly ? { readOnlyHint: true } : { destructiveHint: true }),
+      },
+      inputSchema: z.looseObject({}),
+    }, async (args) => {
+      const handle = relayCall.getStore()?.handle ?? randomUUID();
+      const input = { ...((args ?? {}) as Record<string, unknown>) };
+      delete input.mcpReq;
+      delete input.http;
+      const result = await tool.call(input, handle);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result) }],
+        isError: result.success === false,
+      };
+    });
   });
   return server;
 }

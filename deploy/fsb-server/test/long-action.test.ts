@@ -86,20 +86,36 @@ describe('remote long action', { concurrency: false }, () => {
 
   test('run_task returns a handle without a second loop and status is needs_provider', async () => {
     const harness = await startHarness();
+    let phone: WebSocket | undefined;
     try {
       const minted = mintPairingToken();
-      const phone = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
+      phone = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
       const frames: string[] = [];
-      await new Promise<void>((resolve, reject) => {
-        phone.addEventListener('open', () => resolve(), { once: true });
-        phone.addEventListener('error', () => reject(new Error('phone failed')), { once: true });
+      const opened = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('phone open timed out')), 2000);
+        phone.addEventListener('open', () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+        phone.addEventListener('error', () => {
+          clearTimeout(timer);
+          reject(new Error('phone failed'));
+        }, { once: true });
       });
-      phone.addEventListener('message', (event) => {
-        const text = String(event.data);
-        if (text.includes('mcp:')) frames.push(text);
+      await opened;
+      const paired = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('pair timed out')), 2000);
+        phone.addEventListener('message', (event) => {
+          const text = String(event.data);
+          if (text.includes('mcp:')) frames.push(text);
+          if (text.includes('device:paired')) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
       });
       phone.send(JSON.stringify({ id: 'pair', type: 'device:pair', payload: { token: minted.token } }));
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await paired;
       const token = await accessToken(harness);
       const first = await modernToolCall(harness, token, {
         name: 'run_task',
@@ -151,6 +167,7 @@ describe('remote long action', { concurrency: false }, () => {
       assert.equal(missingBody.includes('"success":true'), false);
       phone.close();
     } finally {
+      phone?.close();
       await harness.close();
     }
   });

@@ -178,6 +178,13 @@ export function currentBindingId(now = Date.now()): string | undefined {
   return undefined;
 }
 
+export function notifyDevice(bindingId: string, type: string, payload: Record<string, unknown>): boolean {
+  const binding = bindings.get(bindingId);
+  if (!binding?.socket || binding.socket.readyState !== openState) return false;
+  binding.socket.send(JSON.stringify({ id: randomUUID(), type, payload }));
+  return true;
+}
+
 export function dispatchFrame(input: {
   bindingId: string;
   id: string;

@@ -212,7 +212,7 @@ describe('mcp wires', { concurrency: false }, () => {
       const modernNames = toolNames(modernListText);
       assert.deepEqual(modernNames, legacyNames);
       assert.equal(modernNames.includes('ping'), true);
-      assert.equal(modernNames.includes('run_task'), false);
+      assert.equal(modernNames.includes('run_task'), true);
 
       const malformed = await fetch(`${harness.url}/mcp`, {
         method: 'POST',
