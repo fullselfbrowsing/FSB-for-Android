@@ -18,7 +18,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
 - [x] **Phase 1: Measurement spike** - Measure tokens, fidelity, latency, and ref stability; the spike is not the product (completed 2026-12-02)
-- [ ] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only
+- [x] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only (completed 2026-12-02)
 - [ ] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release
 - [ ] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying
 - [ ] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory
@@ -64,20 +64,20 @@ TS-REPO maps to Phase 2 only. The boundary check starts in this phase and is re-
   4. vendor/fsb/ has no .git, no upstream remote, no publish workflow, and private true; the SDK pin is still 1.29.0; a repo-root check fails if a plan would push or open a pull request against fullselfbrowsing/FSB.
   5. The LAN listener is a separate authenticated listener that injects a socket, it is finished in this phase and not moved to Phase 4, and adb reverse remains the path Phase 3 must ship.
 
-**Plans:** 0/3 plans complete
+**Plans:** 3/3 plans complete
 
 Plans:
 **Wave 1**
 
-- [ ] 02-01-PLAN.md — Vendor the pinned server and accept an authenticated device socket on loopback
+- [x] 02-01-PLAN.md — Vendor the pinned server and accept an authenticated device socket on loopback
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 02-02-PLAN.md — Prove the server half of QR pairing and the separate LAN listener
+- [x] 02-02-PLAN.md — Prove the server half of QR pairing and the separate LAN listener
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 02-03-PLAN.md — Filter the --phone tool surface and fix selector, element-cap, and ownership defects
+- [x] 02-03-PLAN.md — Filter the --phone tool surface and fix selector, element-cap, and ownership defects
 
 **Research:** skip — the seam is file-anchored. Do not codemod the SDK.
 

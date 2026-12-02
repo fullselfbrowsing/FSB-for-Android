@@ -32,20 +32,20 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 ### Contract
 
 - [ ] **TS-ENVELOPE**: The phone speaks the existing {id, type, payload} envelope, including agent:register, mcp:execute-action, the snapshot and read types, mcp:result, and a 25-second mcp:ping. It is not a new MCP dialect.
-- [ ] **TS-TOOL-SURFACE**: The --phone surface advertises FSB's tool names. Hidden tools are absent, not fake successes. Phase 4–6 tools stay unadvertised until those phases land.
-- [ ] **TS-QUEUE-OWNERSHIP**: The FIFO mutation queue, read-only bypass, ownership cap of 8, and mandatory visual_reason plus allowlisted client keep working. The phone mints window handles in the existing tab shape.
+- [x] **TS-TOOL-SURFACE**: The --phone surface advertises FSB's tool names. Hidden tools are absent, not fake successes. Phase 4–6 tools stay unadvertised until those phases land.
+- [x] **TS-QUEUE-OWNERSHIP**: The FIFO mutation queue, read-only bypass, ownership cap of 8, and mandatory visual_reason plus allowlisted client keep working. The phone mints window handles in the existing tab shape.
 - [ ] **TS-GRAMMAR**: get_page_snapshot emits FSB's markdown grammar: app-identity header, existing region order, one Keyboard line, eN refs, and the 12,000-character / 80-element defaults. Grammar changes only if the spike records a measured reason before the projector is committed.
 - [ ] **TS-DISPATCH-FIELDS**: get_page_snapshot returns {success, tool, snapshot, elementCount, url, tabId}. url is app://package/activity. tabId is a window handle.
 - [ ] **TS-REFS**: eN refs are a per-session locator hash. uniqueId wins when present. A miss returns refStale and performs no gesture. Bounds are not the primary hash.
 - [ ] **TS-VERIFY**: Action tools return hadEffect and a change_report from a pre/post tree diff. Settled means a bounded idle wait, starting at 500 ms max and 100 ms quiet, not a fixed sleep.
 - [ ] **TS-STUCK**: Identical snapshot hash three times stops the action. Force stop at five. No reflective retry.
 - [ ] **TS-PASSWORD-MASK**: Password nodes are masked in the first snapshot, in DOM JSON, in logs, and in anything the recorder writes. A filled value does not reappear.
-- [ ] **TS-DEFECTS**: selector:e5 resolves as a ref. get_dom_snapshot honors its advertised element cap. No persistent seen-set causes a later snapshot to omit elements.
+- [x] **TS-DEFECTS**: selector:e5 resolves as a ref. get_dom_snapshot honors its advertised element cap. No persistent seen-set causes a later snapshot to omit elements.
 - [ ] **TS-SCREENSHOT**: Screenshot fallback fires only on zero interactive nodes, expected text absent from the tree, an unchanged tree after an action that should have changed the screen, or an explicit capture_screenshot. JPEG, about 720 px, on demand. A secure window is a typed error. No-go packages are not screenshotted.
-- [ ] **TS-BRIDGE**: The hub accepts fsb-device:// identities, keeps the Chrome slot, maps deviceClients, stamps device from the server, and authenticates a device socket before any forward traffic. The loopback constructor still throws on a non-loopback bind.
+- [x] **TS-BRIDGE**: The hub accepts fsb-device:// identities, keeps the Chrome slot, maps deviceClients, stamps device from the server, and authenticates a device socket before any forward traffic. The loopback constructor still throws on a non-loopback bind.
 - [ ] **TS-NEARBY**: install --phone performs adb install, adb reverse tcp:7225 tcp:7225, and QR pairing. A coding agent can complete launcher to messaging app to calendar over stdio when a device or emulator is available. If it is not, the gap is logged and the phase still exits.
 - [ ] **TS-QR**: A first pairing prints a single-use QR in the terminal and on any surface that already exists. The QR expires in 60 seconds. The binding lasts 60 days, or until revoke, wipe, or cache clear.
-- [ ] **TS-LAN**: A cable-free nearby phone enters through a separate authenticated listener that injects a socket. The hub itself stays loopback-only.
+- [x] **TS-LAN**: A cable-free nearby phone enters through a separate authenticated listener that injects a socket. The hub itself stays loopback-only.
 - [ ] **TS-SERVICE**: The app is a Kotlin AccessibilityService, min SDK 30, with the flags the architecture names, never isAccessibilityTool. type_text tries ACTION_SET_TEXT, then the service InputConnection on API 33+. API 30–32 failure is a typed error, not a per-key tap.
 - [ ] **TS-RECORDER**: complete_task, partial_task, and fail_task close a session with the existing agent-scoped fields. Message bodies from messaging apps are not retained.
 - [ ] **TS-NOGO**: Banking, payments, authenticators, SMS, email, password managers, health, children's apps, Settings grant pages, the permission controller, and the package installer are refused at execution time.
@@ -59,10 +59,10 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [ ] **TS-DATAMARK**: Tree-derived strings in tool results are marked untrusted content, not bare prose.
 - [ ] **TS-NORETAIN**: Recorder, logs, and later replay do not retain messaging-app message bodies.
 - [ ] **TS-PING**: The phone sends mcp:ping every 25 seconds and reconnects with backoff from 2 seconds to 30 seconds. Reconnect does not replay the last gesture.
-- [ ] **TS-REPO**: All code stays in this repository. vendor/fsb has no .git, no upstream remote, and no publish workflow. A check fails if a plan would push or open a PR against fullselfbrowsing/FSB.
+- [x] **TS-REPO**: All code stays in this repository. vendor/fsb has no .git, no upstream remote, and no publish workflow. A check fails if a plan would push or open a PR against fullselfbrowsing/FSB.
 - [ ] **TS-NOT-TOOL**: The manifest and service XML do not declare isAccessibilityTool. CI fails if that string appears.
 - [ ] **TS-VISIBILITY**: Launchable apps come from queryIntentActivities(MAIN/LAUNCHER) and queries. QUERY_ALL_PACKAGES is absent.
-- [ ] **TS-SDK-PIN**: The vendored server stays on @modelcontextprotocol/sdk 1.29.0. v2 packages are a relay front door only. No v1-to-v2 codemod.
+- [x] **TS-SDK-PIN**: The vendored server stays on @modelcontextprotocol/sdk 1.29.0. v2 packages are a relay front door only. No v1-to-v2 codemod.
 ### Required product surfaces
 
 - [x] **RD-SPIKE**: A throwaway mirror page produces a measurement table of tokens, fidelity, latency, and RecyclerView ref stability, or a logged device gap. android/ and vendor/fsb/ do not import it.
@@ -214,20 +214,20 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | TS-ENVELOPE | Phase 3 | Pending |
-| TS-TOOL-SURFACE | Phase 2 | Pending |
-| TS-QUEUE-OWNERSHIP | Phase 2 | Pending |
+| TS-TOOL-SURFACE | Phase 2 | Complete |
+| TS-QUEUE-OWNERSHIP | Phase 2 | Complete |
 | TS-GRAMMAR | Phase 3 | Pending |
 | TS-DISPATCH-FIELDS | Phase 3 | Pending |
 | TS-REFS | Phase 3 | Pending |
 | TS-VERIFY | Phase 3 | Pending |
 | TS-STUCK | Phase 3 | Pending |
 | TS-PASSWORD-MASK | Phase 3 | Pending |
-| TS-DEFECTS | Phase 2 | Pending |
+| TS-DEFECTS | Phase 2 | Complete |
 | TS-SCREENSHOT | Phase 3 | Pending |
-| TS-BRIDGE | Phase 2 | Pending |
+| TS-BRIDGE | Phase 2 | Complete |
 | TS-NEARBY | Phase 3 | Pending |
 | TS-QR | Phase 3 | Pending |
-| TS-LAN | Phase 2 | Pending |
+| TS-LAN | Phase 2 | Complete |
 | TS-SERVICE | Phase 3 | Pending |
 | TS-RECORDER | Phase 3 | Pending |
 | TS-NOGO | Phase 3 | Pending |
@@ -241,10 +241,10 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TS-DATAMARK | Phase 3 | Pending |
 | TS-NORETAIN | Phase 3 | Pending |
 | TS-PING | Phase 3 | Pending |
-| TS-REPO | Phase 2 | Pending |
+| TS-REPO | Phase 2 | Complete |
 | TS-NOT-TOOL | Phase 3 | Pending |
 | TS-VISIBILITY | Phase 3 | Pending |
-| TS-SDK-PIN | Phase 2 | Pending |
+| TS-SDK-PIN | Phase 2 | Complete |
 | RD-SPIKE | Phase 1 | Complete |
 | RD-DESIGN | Phase 3 | Pending |
 | RD-REMOTE | Phase 4 | Pending |
