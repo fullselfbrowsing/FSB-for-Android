@@ -3,22 +3,25 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import WebSocket from 'ws';
 import { WebSocketServer, type WebSocket as WsWebSocket } from 'ws';
-import type {
-  BridgeMode,
-  BridgeCapability,
-  BridgeOptions,
-  BridgeTopologyState,
-  ExtensionAttachmentState,
-  ExtEvent,
-  ExtRequest,
-  ExtResponse,
-  ExtRequestHandler,
-  MCPMessage,
-  MCPResponse,
-  RelayHello,
-  RelayState,
-  RelayWelcome,
+import {
+  DEVICE_CAPABILITIES,
+  type BridgeMode,
+  type BridgeCapability,
+  type BridgeOptions,
+  type BridgeTopologyState,
+  type ExtensionAttachmentState,
+  type ExtEvent,
+  type ExtRequest,
+  type ExtResponse,
+  type ExtRequestHandler,
+  type MCPMessage,
+  type MCPResponse,
+  type DeviceCapability,
+  type RelayHello,
+  type RelayState,
+  type RelayWelcome,
 } from './types.js';
+import { compareSecret, parseDeviceOrigin, stampDevice } from './phone/device-session.js';
 import { FSB_ERROR_MESSAGES } from './errors.js';
 import {
   FSB_EXT_PROTOCOL,
@@ -37,6 +40,8 @@ interface PendingRequest {
 
 interface AcceptedSocketMetadata {
   browserOrigin: string | null;
+  deviceOrigin: string | null;
+  deviceId: string | null;
   extAuthorized: boolean;
   sessionId: string | null;
   unauthorizedSent: boolean;
@@ -122,6 +127,7 @@ export class WebSocketBridge {
   private wss: WebSocketServer | null = null;
   private httpServer: Server | null = null;
   private extensionClient: WsWebSocket | null = null;
+  private deviceClients = new Map<string, WsWebSocket>();
   private relayClients = new Map<string, WsWebSocket>();
   private relayCapabilities = new Map<string, Set<BridgeCapability>>();
   private activeExtRequests = new Map<string, ActiveExtRequest>();
@@ -269,13 +275,25 @@ export class WebSocketBridge {
     msg: Omit<MCPMessage, 'id'>,
     options?: { timeout?: number; onProgress?: (p: MCPResponse) => void },
   ): Promise<Record<string, unknown>> {
-    if (!this.connected) {
+    const deviceTarget = this._soleOpenDevice();
+    const extensionReady = this.mode === 'hub'
+      && this.connected
+      && this.extensionClient?.readyState === WebSocket.OPEN;
+    const relayReady = this.mode === 'relay' && this.connected && this.hubConnection !== null;
+    if (!extensionReady && !deviceTarget && !relayReady) {
       console.error(`[FSB Bridge ${this.instanceId}] sendAndWait: NOT CONNECTED (mode=${this.mode})`);
       throw new Error(FSB_ERROR_MESSAGES['extension_not_connected']);
     }
 
     const id = this.generateId();
-    const fullMsg: MCPMessage = { id, ...msg };
+    const payload = { ...(msg.payload ?? {}) };
+    delete payload.device;
+    const targetDeviceId = !extensionReady && deviceTarget ? deviceTarget.deviceId : null;
+    const fullMsg = stampDevice({
+      id,
+      type: msg.type,
+      payload,
+    }, targetDeviceId);
     const timeoutMs = options?.timeout ?? 30_000;
 
     console.error(`[FSB Bridge ${this.instanceId}] >> Sending: ${msg.type} (id=${id}, mode=${this.mode}, timeout=${timeoutMs}ms)`);
@@ -305,9 +323,12 @@ export class WebSocketBridge {
       }
 
       if (this.mode === 'hub') {
-        // Send directly to extension
         this.messageOrigin.set(id, 'local');
-        this.extensionClient!.send(JSON.stringify(fullMsg));
+        if (targetDeviceId && deviceTarget) {
+          deviceTarget.socket.send(JSON.stringify(fullMsg));
+        } else {
+          this.extensionClient!.send(JSON.stringify(fullMsg));
+        }
       } else if (this.mode === 'relay') {
         // Send to hub for forwarding
         this.hubConnection!.send(JSON.stringify(fullMsg));
@@ -346,6 +367,11 @@ export class WebSocketBridge {
     return `mcp_${this.instanceId}_${++this.msgIdCounter}_${Date.now()}`;
   }
 
+  /** Bound hub port. Port 0 resolves to the ephemeral port the listener received. */
+  listeningPort(): number {
+    return this._activePort();
+  }
+
   // --------------------------------------------------------------------------
   // Hub mode
   // --------------------------------------------------------------------------
@@ -354,7 +380,14 @@ export class WebSocketBridge {
     return new Promise<void>((resolve, reject) => {
       const wss = new WebSocketServer({
         noServer: true,
-        handleProtocols: (protocols) => protocols.has(FSB_EXT_PROTOCOL) ? FSB_EXT_PROTOCOL : false,
+        handleProtocols: (protocols, request) => {
+          const origin = this._singleRawHeader(request, 'origin');
+          if (typeof origin === 'string' && parseDeviceOrigin(origin)) {
+            if (protocols.has(FSB_EXT_PROTOCOL)) return FSB_EXT_PROTOCOL;
+            return protocols.values().next().value || false;
+          }
+          return protocols.has(FSB_EXT_PROTOCOL) ? FSB_EXT_PROTOCOL : false;
+        },
       });
       const httpServer = createServer((_req, res) => {
         res.writeHead(404, { 'content-type': 'text/plain' });
@@ -487,6 +520,10 @@ export class WebSocketBridge {
 
   /** Close every socket and server this process holds as hub. */
   private _closeHubSockets(): void {
+    for (const [id, ws] of this.deviceClients) {
+      ws.close();
+      this.deviceClients.delete(id);
+    }
     for (const [id, ws] of this.relayClients) {
       ws.close();
       this.relayClients.delete(id);
@@ -618,6 +655,19 @@ export class WebSocketBridge {
       return null;
     }
 
+    const deviceOrigin = this._parseDeviceOriginHeader(req);
+    if (deviceOrigin === false) return null;
+    if (typeof deviceOrigin === 'string') {
+      return {
+        browserOrigin: null,
+        deviceOrigin,
+        deviceId: deviceOrigin.slice('fsb-device://'.length),
+        extAuthorized: false,
+        sessionId: null,
+        unauthorizedSent: false,
+      };
+    }
+
     const browserOrigin = this._parseBrowserOrigin(req);
     if (browserOrigin === false) return null;
     const state = readBridgeAuthState();
@@ -675,6 +725,8 @@ export class WebSocketBridge {
 
     return {
       browserOrigin: browserOrigin || null,
+      deviceOrigin: null,
+      deviceId: null,
       extAuthorized,
       sessionId,
       unauthorizedSent: false,
@@ -695,7 +747,7 @@ export class WebSocketBridge {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
       const keys = Object.keys(parsed);
-      if (keys.some((key) => key !== 'type' && key !== 'instanceId' && key !== 'capabilities')) {
+      if (keys.some((key) => key !== 'type' && key !== 'instanceId' && key !== 'capabilities' && key !== 'deviceCapabilities')) {
         return null;
       }
       if (
@@ -716,6 +768,9 @@ export class WebSocketBridge {
           return null;
         }
       }
+      if (Object.prototype.hasOwnProperty.call(parsed, 'deviceCapabilities')) {
+        if (!this._isDeviceCapabilityList(parsed.deviceCapabilities)) return null;
+      }
       return parsed as unknown as RelayHello;
     } catch {
       return null;
@@ -731,6 +786,11 @@ export class WebSocketBridge {
     const metadata = this.acceptedSocketMetadata.get(ws);
     if (!metadata) {
       ws.close(1008, 'Socket classification unavailable');
+      return;
+    }
+
+    if (metadata.deviceOrigin && metadata.deviceId) {
+      this._holdDeviceCandidate(ws, metadata.deviceId);
       return;
     }
 
@@ -761,6 +821,10 @@ export class WebSocketBridge {
       identified = true;
       clearTimeout(handshakeTimer);
       this.handshakeTimers.delete(ws);
+      if (this._isDevicePairFrame(raw)) {
+        this._rejectUnknownDevicePair(ws);
+        return;
+      }
       const hello = this._parseRelayHello(raw);
       if (!hello) {
         ws.close(1008, 'Relay handshake required');
@@ -1051,6 +1115,176 @@ export class WebSocketBridge {
         ws.send(raw);
       }
     }
+    const deviceRaw = JSON.stringify(this._deviceRelayState());
+    for (const [, ws] of this.deviceClients) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(deviceRaw);
+    }
+  }
+
+  private _deviceRelayState(): RelayState {
+    return {
+      ...this._buildRelayState(),
+      deviceCapabilities: [...DEVICE_CAPABILITIES],
+    };
+  }
+
+  private _soleOpenDevice(): { socket: WsWebSocket; deviceId: string } | null {
+    if (this.deviceClients.size !== 1) return null;
+    const [deviceId, socket] = [...this.deviceClients.entries()][0];
+    if (socket.readyState !== WebSocket.OPEN) return null;
+    return { socket, deviceId };
+  }
+
+  private _parseDeviceOriginHeader(req: IncomingMessage): string | null | false {
+    if (!this._hasRawHeader(req, 'origin')) return null;
+    const originHeader = this._singleRawHeader(req, 'origin');
+    if (!originHeader || typeof req.headers.origin !== 'string' || originHeader !== req.headers.origin) {
+      return false;
+    }
+    if (originHeader.startsWith('chrome-extension:')) return null;
+    const deviceOrigin = parseDeviceOrigin(originHeader);
+    if (deviceOrigin) return deviceOrigin;
+    if (originHeader.startsWith('fsb-device:')) return false;
+    return null;
+  }
+
+  private _isDeviceCapabilityList(value: unknown): value is DeviceCapability[] {
+    return Array.isArray(value)
+      && value.length <= DEVICE_CAPABILITIES.length
+      && value.every((entry) => DEVICE_CAPABILITIES.includes(entry as DeviceCapability));
+  }
+
+  private _isDevicePairFrame(raw: string): boolean {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      return parsed?.type === 'device:pair';
+    } catch {
+      return false;
+    }
+  }
+
+  private _rejectUnknownDevicePair(ws: WsWebSocket): void {
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      ws.close(1008, 'Pairing token rejected');
+    }
+  }
+
+  private _holdDeviceCandidate(ws: WsWebSocket, originDeviceId: string): void {
+    let identified = false;
+    const finish = (): boolean => {
+      if (identified) return false;
+      identified = true;
+      clearTimeout(timer);
+      this.handshakeTimers.delete(ws);
+      return true;
+    };
+    const onMessage = (data: Buffer | string): void => {
+      if (!finish()) return;
+      ws.off('message', onMessage);
+      const raw = typeof data === 'string' ? data : data.toString();
+      this._authenticateDevice(ws, originDeviceId, raw);
+    };
+    const timer = setTimeout(() => {
+      if (!finish()) return;
+      ws.off('message', onMessage);
+      this._closeDeviceUnauthenticated(ws);
+    }, this.handshakeTimeoutMs);
+    this.handshakeTimers.set(ws, timer);
+    ws.on('message', onMessage);
+    ws.on('close', () => {
+      finish();
+    });
+  }
+
+  private _authenticateDevice(ws: WsWebSocket, originDeviceId: string, raw: string): void {
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      const value = JSON.parse(raw) as unknown;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        parsed = value as Record<string, unknown>;
+      }
+    } catch {
+      parsed = null;
+    }
+    const payload = parsed?.payload;
+    const secret = payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>).secret
+      : undefined;
+    if (
+      parsed?.type !== 'device:auth'
+      || typeof secret !== 'string'
+      || !this._deviceSecretMatches(originDeviceId, secret)
+    ) {
+      this._closeDeviceUnauthenticated(ws);
+      return;
+    }
+    this._registerDeviceClient(ws, originDeviceId);
+  }
+
+  private _deviceSecretMatches(deviceId: string, secret: string): boolean {
+    const record = readBridgeAuthState()?.devices?.find((entry) => entry.deviceId === deviceId);
+    const expected = record?.secret ?? 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const matches = compareSecret(expected, secret);
+    if (!record || !matches) return false;
+    if (typeof record.expiresAt === 'number' && Date.now() > record.expiresAt) return false;
+    return true;
+  }
+
+  private _closeDeviceUnauthenticated(ws: WsWebSocket): void {
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      ws.close(1008, 'authentication failed');
+    }
+  }
+
+  private _registerDeviceClient(ws: WsWebSocket, deviceId: string): void {
+    const previous = this.deviceClients.get(deviceId);
+    if (previous && previous !== ws) previous.close();
+    this.deviceClients.set(deviceId, ws);
+
+    const register = stampDevice({
+      id: this.generateId(),
+      type: 'agent:register',
+      payload: {},
+    }, deviceId);
+    ws.send(JSON.stringify(register));
+    ws.send(JSON.stringify(this._deviceRelayState()));
+
+    ws.removeAllListeners('message');
+    ws.on('message', (data: Buffer | string) => {
+      this._handleDeviceMessage(typeof data === 'string' ? data : data.toString());
+    });
+    ws.on('close', () => {
+      if (this.deviceClients.get(deviceId) === ws) this.deviceClients.delete(deviceId);
+    });
+    ws.on('error', () => {
+      // Network errors only. Do not log the socket payload.
+    });
+  }
+
+  private _handleDeviceMessage(raw: string): void {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (parsed.type !== 'mcp:result' && parsed.type !== 'mcp:error' && parsed.type !== 'mcp:progress') return;
+    this._settleLocalResponse(parsed as unknown as MCPResponse);
+  }
+
+  private _settleLocalResponse(resp: MCPResponse): void {
+    if (resp.type === 'mcp:progress') {
+      const listener = this.progressListeners.get(resp.id);
+      if (listener) listener(resp);
+      return;
+    }
+    const pending = this.pendingRequests.get(resp.id);
+    if (!pending) return;
+    clearTimeout(pending.timeout);
+    this.pendingRequests.delete(resp.id);
+    this.progressListeners.delete(resp.id);
+    this.messageOrigin.delete(resp.id);
+    pending.resolve(resp);
   }
 
   /**

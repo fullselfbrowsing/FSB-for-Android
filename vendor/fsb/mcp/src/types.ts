@@ -3,6 +3,7 @@ export interface MCPMessage {
   id: string;          // Unique message ID for request/response correlation
   type: MCPMessageType;
   payload: Record<string, unknown>;
+  device?: string;
 }
 
 export type MCPMessageType =
@@ -111,10 +112,15 @@ export interface ExtensionAttachmentState {
 }
 
 // Relay protocol: MCP instance -> hub handshake
+export type DeviceCapability = 'screenshot' | 'ime' | 'notifications';
+
+export const DEVICE_CAPABILITIES: readonly DeviceCapability[] = ['screenshot', 'ime', 'notifications'];
+
 export interface RelayHello {
   type: 'relay:hello';
   instanceId: string;
   capabilities?: BridgeCapability[];
+  deviceCapabilities?: DeviceCapability[];
 }
 
 // Relay protocol: hub -> MCP instance handshake ack
@@ -139,6 +145,7 @@ export interface RelayState {
   lastDisconnectReason: string | null;
   extensionAttachment?: ExtensionAttachmentState | null;
   capabilities?: BridgeCapability[];
+  deviceCapabilities?: DeviceCapability[];
 }
 
 export type RelayMessage = RelayHello | RelayWelcome | RelayState;
