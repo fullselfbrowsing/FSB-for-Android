@@ -33,12 +33,18 @@ const STATE_KEYS = [
 ];
 
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
-const OPTIONAL_STATE_KEYS = ['devices'] as const;
+const OPTIONAL_STATE_KEYS = ['devices', 'pairingTokens'] as const;
 
 export interface DeviceRecord {
   deviceId: string;
   secret: string;
   expiresAt?: number | null;
+}
+
+export interface PairingTokenRecord {
+  token: string;
+  exp: number;
+  dial: string;
 }
 
 export interface BridgeAuthState {
@@ -48,6 +54,7 @@ export interface BridgeAuthState {
   sessionId: string;
   rotatedAt: number;
   devices?: DeviceRecord[];
+  pairingTokens?: PairingTokenRecord[];
 }
 
 function isExactExtensionOrigin(value: unknown): value is string {
@@ -82,6 +89,17 @@ function isDeviceRecord(value: unknown): value is DeviceRecord {
   return true;
 }
 
+function isPairingTokenRecord(value: unknown): value is PairingTokenRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.some((key) => key !== 'token' && key !== 'exp' && key !== 'dial')) return false;
+  if (typeof record.token !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(record.token)) return false;
+  if (typeof record.exp !== 'number' || !Number.isSafeInteger(record.exp) || record.exp < 0) return false;
+  if (typeof record.dial !== 'string' || record.dial.length === 0 || record.dial.length > 300) return false;
+  return true;
+}
+
 function isBridgeAuthState(value: unknown): value is BridgeAuthState {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const state = value as Record<string, unknown>;
@@ -93,6 +111,9 @@ function isBridgeAuthState(value: unknown): value is BridgeAuthState {
   }
   if (Object.prototype.hasOwnProperty.call(state, 'devices')) {
     if (!Array.isArray(state.devices) || !state.devices.every(isDeviceRecord)) return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(state, 'pairingTokens')) {
+    if (!Array.isArray(state.pairingTokens) || !state.pairingTokens.every(isPairingTokenRecord)) return false;
   }
   if (typeof state.allowedExtensionOrigin === 'string' && state.allowedExtensionOrigin.startsWith('fsb-device:')) {
     return false;
@@ -108,8 +129,15 @@ function isBridgeAuthState(value: unknown): value is BridgeAuthState {
     && state.rotatedAt >= 0;
 }
 
-function preservedDevices(existing: BridgeAuthState | null): Pick<BridgeAuthState, 'devices'> {
-  return existing?.devices ? { devices: existing.devices } : {};
+function preservedDevices(existing: BridgeAuthState | null): Pick<BridgeAuthState, 'devices' | 'pairingTokens'> {
+  return {
+    ...(existing?.devices ? { devices: existing.devices } : {}),
+    ...(existing?.pairingTokens ? { pairingTokens: existing.pairingTokens } : {}),
+  };
+}
+
+export function saveBridgeAuthState(state: BridgeAuthState, path = getBridgeAuthPath()): void {
+  writeBridgeAuthState(path, state);
 }
 
 function assertWritableTarget(path: string): void {

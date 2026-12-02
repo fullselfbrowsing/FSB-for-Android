@@ -441,7 +441,16 @@ async function runHttpMode(flags: Record<string, FlagValue>): Promise<void> {
   console.error(`[FSB MCP] Extension bridge mode: ${lifecycle.bridge.currentMode}`);
 }
 
-export function runPair(flags: Record<string, FlagValue>): void {
+export async function runPair(flags: Record<string, FlagValue>): Promise<void> {
+  if (flags.phone === true) {
+    const { issuePairingToken, renderTerminal } = await import('./phone/pair-qr.js');
+    const payload = issuePairingToken({ now: Date.now(), dial: 'ws://127.0.0.1:7225' });
+    const qr = await renderTerminal(payload);
+    process.stdout.write('FSB device pairing. This code expires in 60 seconds and works once.\n');
+    process.stdout.write(qr.endsWith('\n') ? qr : `${qr}\n`);
+    return;
+  }
+
   let state = readBridgeAuthState();
   if (!state) {
     console.error('No current bridge session. Start `fsb-mcp-server serve` first.');
@@ -573,7 +582,7 @@ async function main(): Promise<void> {
       await runDoctor(flags);
       return;
     case 'pair':
-      runPair(flags);
+      await runPair(flags);
       return;
     case 'setup':
       printSetup();

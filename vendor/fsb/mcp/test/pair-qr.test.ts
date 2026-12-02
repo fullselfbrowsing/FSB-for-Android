@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { describe, test } from 'node:test';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { getBridgeAuthPath, readBridgeAuthState, rotateBridgeSessionSecret, bindAllowedExtensionOrigin } from '../src/bridge-auth.js';
 import { WebSocketBridge } from '../src/bridge.js';
@@ -126,7 +128,8 @@ describe('pair qr', { concurrency: false }, () => {
     const bridge = new WebSocketBridge({ port: 0, handshakeTimeoutMs: 4_000 });
     await bridge.connect();
     const port = bridge.listeningPort();
-    const payload = issuePairingToken({ now: NOW, dial: `ws://127.0.0.1:${port}` });
+    const issuedAt = Date.now();
+    const payload = issuePairingToken({ now: issuedAt, dial: `ws://127.0.0.1:${port}` });
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     try {
       assert.equal(await onceOpen(ws), true);
@@ -143,7 +146,8 @@ describe('pair qr', { concurrency: false }, () => {
       const body = pairedFrames[0]?.payload as { deviceId: string; secret: string; expiresAt: number };
       assert.equal(typeof body.deviceId, 'string');
       assert.equal(typeof body.secret, 'string');
-      assert.equal(body.expiresAt, NOW + SIXTY_DAYS_MS);
+      assert.ok(body.expiresAt >= issuedAt + SIXTY_DAYS_MS);
+      assert.ok(body.expiresAt <= Date.now() + SIXTY_DAYS_MS);
       const spoken = `${logs.join('\n')}\n${errors.join('\n')}`;
       assert.equal(spoken.includes(payload.token), false);
       assert.equal(spoken.includes(body.secret), false);
@@ -184,7 +188,7 @@ describe('pair qr', { concurrency: false }, () => {
     bindAllowedExtensionOrigin(CHROME_ORIGIN);
     const before = readBridgeAuthState();
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts', 'pair', '--phone'], {
-      cwd: new URL('..', import.meta.url).pathname,
+      cwd: dirname(dirname(fileURLToPath(import.meta.url))),
       env: { ...process.env, HOME: process.env.HOME },
     });
     let stdout = '';

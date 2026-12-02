@@ -22,6 +22,7 @@ import {
   type RelayWelcome,
 } from './types.js';
 import { compareSecret, parseDeviceOrigin, stampDevice } from './phone/device-session.js';
+import { consumePairingToken } from './phone/pair-qr.js';
 import { FSB_ERROR_MESSAGES } from './errors.js';
 import {
   FSB_EXT_PROTOCOL,
@@ -370,6 +371,16 @@ export class WebSocketBridge {
   /** Bound hub port. Port 0 resolves to the ephemeral port the listener received. */
   listeningPort(): number {
     return this._activePort();
+  }
+
+  attachAuthenticatedDevice(
+    socket: WsWebSocket,
+    identity: { authenticated: boolean; deviceId: string },
+  ): void {
+    if (identity.authenticated !== true || typeof identity.deviceId !== 'string' || identity.deviceId.length === 0) {
+      throw new Error('identity is not authenticated');
+    }
+    this._registerDeviceClient(socket, identity.deviceId);
   }
 
   // --------------------------------------------------------------------------
@@ -822,7 +833,7 @@ export class WebSocketBridge {
       clearTimeout(handshakeTimer);
       this.handshakeTimers.delete(ws);
       if (this._isDevicePairFrame(raw)) {
-        this._rejectUnknownDevicePair(ws);
+        this._acceptDevicePair(ws, raw);
         return;
       }
       const hello = this._parseRelayHello(raw);
@@ -1166,6 +1177,36 @@ export class WebSocketBridge {
   private _rejectUnknownDevicePair(ws: WsWebSocket): void {
     if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
       ws.close(1008, 'Pairing token rejected');
+    }
+  }
+
+  private _acceptDevicePair(ws: WsWebSocket, raw: string): void {
+    let token = '';
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const payload = parsed.payload;
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        const value = (payload as Record<string, unknown>).token;
+        if (typeof value === 'string') token = value;
+      }
+    } catch {
+      token = '';
+    }
+    const result = consumePairingToken({ token, now: Date.now() });
+    if (!result.ok) {
+      this._rejectUnknownDevicePair(ws);
+      return;
+    }
+    this.attachAuthenticatedDevice(ws, { authenticated: true, deviceId: result.deviceId });
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'device:paired',
+        payload: {
+          deviceId: result.deviceId,
+          secret: result.secret,
+          expiresAt: result.expiresAt,
+        },
+      }));
     }
   }
 

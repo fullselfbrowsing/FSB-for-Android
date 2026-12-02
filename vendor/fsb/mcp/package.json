@@ -57,6 +57,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.29.0",
+    "qrcode": "1.5.4",
     "smol-toml": "1.6.1",
     "strip-json-comments": "5.0.3",
     "ws": "8.19.0",
