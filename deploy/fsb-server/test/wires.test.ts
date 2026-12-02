@@ -92,6 +92,14 @@ async function accessToken(harness: Harness): Promise<string> {
   return token.access_token!;
 }
 
+function toolNames(text: string): string[] {
+  const payload = text.includes('\ndata:')
+    ? text.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).find((line) => line.startsWith('{')) ?? text
+    : text;
+  const parsed = JSON.parse(payload) as { result?: { tools?: Array<{ name: string }> } };
+  return (parsed.result?.tools ?? []).map((tool) => tool.name);
+}
+
 function initializeBody(protocolVersion: string, id: number) {
   return {
     jsonrpc: '2.0',
@@ -160,6 +168,69 @@ describe('mcp wires', { concurrency: false }, () => {
       assert.equal(/<html|cannot get /i.test(modernText), false);
       assert.equal(modern.headers.get('mcp-session-id'), null);
       assert.match(modernText, /2026-07-28/);
+
+      const sessionId = legacy.headers.get('mcp-session-id');
+      assert.ok(sessionId);
+      const legacyList = await fetch(`${harness.url}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-session-id': sessionId,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+      });
+      const legacyListText = await legacyList.text();
+      assert.notEqual(legacyList.status, 500);
+      const legacyNames = toolNames(legacyListText);
+
+      const modernList = await fetch(`${harness.url}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/list',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/list',
+          params: {
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientCapabilities': {},
+              'io.modelcontextprotocol/clientInfo': { name: 'wires', version: '0' },
+            },
+          },
+        }),
+      });
+      const modernListText = await modernList.text();
+      assert.notEqual(modernList.status, 500);
+      const modernNames = toolNames(modernListText);
+      assert.deepEqual(modernNames, legacyNames);
+      assert.equal(modernNames.includes('ping'), true);
+      assert.equal(modernNames.includes('run_task'), false);
+
+      const malformed = await fetch(`${harness.url}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/list',
+          params: { _meta: { 'io.modelcontextprotocol/protocolVersion': 'not-a-revision' } },
+        }),
+      });
+      assert.notEqual(malformed.status, 500);
+      assert.equal((await malformed.text()).includes('<html'), false);
     } finally {
       await harness.close();
     }
