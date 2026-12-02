@@ -3,7 +3,7 @@ import { isAbsolute, join, normalize } from 'node:path';
 import type { NativeHostDaemonDependencies } from './platform.js';
 
 const AUTH_STATE_MAX_BYTES = 8192;
-const OPTIONAL_AUTH_STATE_KEYS = Object.freeze(['devices', 'pairingTokens']);
+const OPTIONAL_AUTH_STATE_KEYS = Object.freeze(['devices', 'pairingTokens', 'fsbAgentCap']);
 const EXTENSION_ORIGIN_PATTERN = /^chrome-extension:\/\/[a-p]{32}$/u;
 const SESSION_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/u;

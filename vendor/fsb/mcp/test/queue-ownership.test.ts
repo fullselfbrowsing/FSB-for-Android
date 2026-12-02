@@ -3,7 +3,7 @@ import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import WebSocket from 'ws';
 import { AgentScope } from '../src/agent-scope.js';
-import { getBridgeAuthPath, rotateBridgeSessionSecret } from '../src/bridge-auth.js';
+import { getBridgeAuthPath, rememberLocalDevice, rotateBridgeSessionSecret } from '../src/bridge-auth.js';
 import { WebSocketBridge } from '../src/bridge.js';
 import { TaskQueue } from '../src/queue.js';
 import { dispatchManualAction } from '../src/tools/manual.js';
@@ -139,11 +139,13 @@ describe('queue and ownership', { concurrency: false }, () => {
     rotateBridgeSessionSecret();
     const path = getBridgeAuthPath();
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-    parsed.devices = [{
+    const device = {
       deviceId: 'DeviceCap1',
       secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
       expiresAt: Date.now() + 60 * 24 * 60 * 60 * 1000,
-    }];
+    };
+    parsed.devices = [device];
+    rememberLocalDevice(device);
     writeFileSync(path, `${JSON.stringify(parsed)}\n`, 'utf8');
     chmodSync(path, 0o600);
 

@@ -4,7 +4,10 @@ import {
   type BridgeAuthState,
   type DeviceRecord,
   type PairingTokenRecord,
+  forgetLocalToken,
   readBridgeAuthState,
+  rememberLocalDevice,
+  rememberLocalToken,
   rotateBridgeSessionSecret,
   saveBridgeAuthState,
 } from '../bridge-auth.js';
@@ -49,7 +52,10 @@ function persist(tokens: PairingTokenRecord[], devices?: DeviceRecord[]): Bridge
 }
 
 function loadTokens(): PairingTokenRecord[] {
-  const stored = readBridgeAuthState()?.pairingTokens ?? memoryTokens;
+  const stored = readBridgeAuthState()?.pairingTokens;
+  if (!stored || stored.length === 0) {
+    return memoryTokens.map((entry) => ({ ...entry }));
+  }
   memoryTokens = stored;
   return stored.map((entry) => ({ ...entry }));
 }
@@ -64,7 +70,9 @@ export function issuePairingToken(input: { now: number; dial: string }): Pairing
     dial: input.dial,
   };
   const tokens = loadTokens();
-  tokens.push({ token, exp: payload.exp, dial: payload.dial });
+  const record = { token, exp: payload.exp, dial: payload.dial };
+  tokens.push(record);
+  rememberLocalToken(record);
   persist(tokens);
   return payload;
 }
@@ -75,6 +83,7 @@ export function consumePairingToken(input: { token: string; now: number }): Cons
   if (index === -1) return { ok: false };
   const entry = tokens[index];
   tokens.splice(index, 1);
+  forgetLocalToken(entry.token);
   if (input.now > entry.exp) {
     persist(tokens);
     return { ok: false };
@@ -83,7 +92,9 @@ export function consumePairingToken(input: { token: string; now: number }): Cons
   const secret = mintDeviceSecret();
   const expiresAt = input.now + SIXTY_DAYS_MS;
   const existing = currentState();
-  const devices = [...(existing.devices ?? []), { deviceId, secret, expiresAt }];
+  const binding = { deviceId, secret, expiresAt };
+  rememberLocalDevice(binding);
+  const devices = [...(existing.devices ?? []), binding];
   persist(tokens, devices);
   return { ok: true, deviceId, secret, expiresAt };
 }

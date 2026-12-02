@@ -1,0 +1,59 @@
+import {
+  type BridgeAuthState,
+  readBridgeAuthState,
+  rotateBridgeSessionSecret,
+  saveBridgeAuthState,
+} from '../bridge-auth.js';
+
+const DEFAULT_CAP = 8;
+const MIN_CAP = 1;
+const MAX_CAP = 64;
+const claimed = new Set<string>();
+
+export type ClaimResult =
+  | { ok: true; cap: number; active: number }
+  | { ok: false; errorCode: 'AGENT_CAP_REACHED'; cap: number; active: number };
+
+function clampCap(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CAP;
+  return Math.min(MAX_CAP, Math.max(MIN_CAP, Math.trunc(value)));
+}
+
+function currentState(): BridgeAuthState {
+  return readBridgeAuthState() ?? rotateBridgeSessionSecret();
+}
+
+function readCap(): number {
+  const raw = currentState().fsbAgentCap;
+  if (typeof raw !== 'number') return DEFAULT_CAP;
+  return clampCap(raw);
+}
+
+export function setAgentCap(cap: number): number {
+  const clamped = clampCap(cap);
+  const state = currentState();
+  saveBridgeAuthState({ ...state, fsbAgentCap: clamped });
+  return clamped;
+}
+
+export function claimAgent(agentId: string): ClaimResult {
+  const cap = readCap();
+  if (claimed.has(agentId)) return { ok: true, cap, active: claimed.size };
+  if (claimed.size >= cap) {
+    return { ok: false, errorCode: 'AGENT_CAP_REACHED', cap, active: claimed.size };
+  }
+  claimed.add(agentId);
+  return { ok: true, cap, active: claimed.size };
+}
+
+export function claimedAgentIds(): string[] {
+  return [...claimed];
+}
+
+export function resetAgentClaims(): void {
+  claimed.clear();
+}
+
+export function passThroughTabs<T>(tabs: T): T {
+  return tabs;
+}

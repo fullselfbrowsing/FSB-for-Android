@@ -6,6 +6,8 @@ import { AgentScope } from '../agent-scope.js';
 import { sendAgentScopedBridgeMessage } from '../agent-bridge.js';
 import { mapFSBError } from '../errors.js';
 import { TOOL_REGISTRY, jsonSchemaToZod } from './schema-bridge.js';
+import { buildGetDomPayload, normalizeRefSelector } from '../phone/ref-selector.js';
+import { passThroughTabs } from '../phone/ownership-cap.js';
 
 // ---------------------------------------------------------------------------
 // Bridge message type mapping
@@ -33,15 +35,15 @@ const MESSAGE_TYPE_MAP: Record<
   }),
   get_text: (p) => ({
     type: 'mcp:execute-action',
-    payload: { tool: 'getText', params: { selector: p.selector, ...(p.tab_id !== undefined ? { tab_id: p.tab_id } : {}) } },
+    payload: { tool: 'getText', params: normalizeRefSelector({ selector: p.selector, ...(p.tab_id !== undefined ? { tab_id: p.tab_id } : {}) }) },
   }),
   get_attribute: (p) => ({
     type: 'mcp:execute-action',
-    payload: { tool: 'getAttribute', params: { selector: p.selector, attribute: p.attribute, ...(p.tab_id !== undefined ? { tab_id: p.tab_id } : {}) } },
+    payload: { tool: 'getAttribute', params: normalizeRefSelector({ selector: p.selector, attribute: p.attribute, ...(p.tab_id !== undefined ? { tab_id: p.tab_id } : {}) }) },
   }),
   get_dom_snapshot: (p) => ({
     type: 'mcp:get-dom',
-    payload: { maxElements: p.maxElements, ...(p.tab_id !== undefined ? { tab_id: p.tab_id } : {}) },
+    payload: buildGetDomPayload(p),
   }),
   list_tabs: () => ({
     type: 'mcp:get-tabs',
@@ -154,6 +156,9 @@ export function registerReadOnlyTools(
             return {
               content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
             };
+          }
+          if (tool.name === 'list_tabs' && Array.isArray(result.tabs)) {
+            result.tabs = passThroughTabs(result.tabs);
           }
           return mapFSBError(result);
         });

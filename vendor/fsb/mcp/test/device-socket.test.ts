@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import WebSocket from 'ws';
-import { getBridgeAuthPath, rotateBridgeSessionSecret } from '../src/bridge-auth.js';
+import { getBridgeAuthPath, rememberLocalDevice, rotateBridgeSessionSecret } from '../src/bridge-auth.js';
 import { WebSocketBridge } from '../src/bridge.js';
 
 const CHROME_ORIGIN = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
@@ -44,6 +44,7 @@ function writeDevices(devices: StoredDevice[]): void {
   parsed.devices = devices;
   writeFileSync(path, `${JSON.stringify(parsed)}\n`, 'utf8');
   chmodSync(path, 0o600);
+  for (const device of devices) rememberLocalDevice(device);
   assert.equal(typeof state.sessionSecret, 'string');
 }
 
@@ -354,13 +355,15 @@ describe('device socket', { concurrency: false }, () => {
     const secret = mintSecret();
     const path = getBridgeAuthPath();
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-    parsed.devices = [{
+    const deviceRecord = {
       deviceId,
       secret,
       expiresAt: Date.now() + 60 * 24 * 60 * 60 * 1000,
-    }];
+    };
+    parsed.devices = [deviceRecord];
     writeFileSync(path, `${JSON.stringify(parsed)}\n`, 'utf8');
     chmodSync(path, 0o600);
+    rememberLocalDevice(deviceRecord);
 
     await withBridge(async (bridge, url) => {
       const chrome = chromeSocket(url, sessionSecret);

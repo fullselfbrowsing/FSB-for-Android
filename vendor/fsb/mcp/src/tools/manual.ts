@@ -12,6 +12,7 @@ import {
   type ToolDefinition,
 } from './schema-bridge.js';
 import { isAllowedMcpVisualClientLabel, getAllowedMcpVisualClientLabels, normalizeMcpVisualClientLabel } from './visual-session.js';
+import { normalizeRefSelector } from '../phone/ref-selector.js';
 
 type ToolCallResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 
@@ -53,35 +54,45 @@ const TRIGGER_MANUAL_EXCLUSIONS = new Set(['trigger']); function isManualTool(t:
  * Source-of-truth for field names and error codes: .planning/v0.9.62-
  * CONTRACT.md (Field Bundle + Typed Errors sections).
  */
+export function visualSessionRejection(
+  toolName: string,
+  params: Record<string, unknown>,
+): { success: false; errorCode: 'VISUAL_FIELDS_REQUIRED' | 'BADGE_NOT_ALLOWED' } | null {
+  const visualReason = params.visual_reason;
+  const client = params.client;
+  const visualReasonOk = typeof visualReason === 'string' && visualReason.trim().length > 0;
+  const clientOk = typeof client === 'string' && client.trim().length > 0;
+  if (!visualReasonOk || !clientOk) {
+    return { success: false, errorCode: 'VISUAL_FIELDS_REQUIRED' };
+  }
+  if (!isAllowedMcpVisualClientLabel(client)) {
+    return { success: false, errorCode: 'BADGE_NOT_ALLOWED' };
+  }
+  return null;
+}
+
 function validateVisualSessionFields(
   toolName: string,
   params: Record<string, unknown>,
 ): ToolCallResult | null {
-  const visualReason = params.visual_reason;
-  const client = params.client;
+  const rejection = visualSessionRejection(toolName, params);
+  if (!rejection) return null;
+  return mapFSBError({
+    ...rejection,
+    tool: toolName,
+    clientLabel: params.client,
+    allowedClients: getAllowedMcpVisualClientLabels(),
+  });
+}
 
-  const visualReasonOk = typeof visualReason === 'string' && visualReason.trim().length > 0;
-  const clientOk = typeof client === 'string' && client.trim().length > 0;
-
-  if (!visualReasonOk || !clientOk) {
-    return mapFSBError({
-      success: false,
-      errorCode: 'VISUAL_FIELDS_REQUIRED',
-      tool: toolName,
-    });
-  }
-
-  if (!isAllowedMcpVisualClientLabel(client)) {
-    return mapFSBError({
-      success: false,
-      errorCode: 'BADGE_NOT_ALLOWED',
-      tool: toolName,
-      clientLabel: client,
-      allowedClients: getAllowedMcpVisualClientLabels(),
-    });
-  }
-
-  return null;
+export async function dispatchManualAction(input: {
+  tool: string;
+  params: Record<string, unknown>;
+  send: (params: Record<string, unknown>) => Promise<Record<string, unknown>>;
+}): Promise<Record<string, unknown>> {
+  const rejection = visualSessionRejection(input.tool, input.params);
+  if (rejection) return rejection;
+  return input.send(normalizeRefSelector(input.params));
 }
 
 /**
@@ -181,7 +192,7 @@ async function execAction(
 
   return queue.enqueue(toolName, async () => {
     try {
-      let outboundParams = params;
+      let outboundParams = normalizeRefSelector(params);
       let managedScreenshotAttested = false;
       if (toolName === 'upload_file' && typeof params.file_path === 'string') {
         let canonicalPath: string | null = null;

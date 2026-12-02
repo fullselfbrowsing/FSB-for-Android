@@ -373,6 +373,10 @@ export class WebSocketBridge {
     return this._activePort();
   }
 
+  hasAuthenticatedDevice(): boolean {
+    return this._soleOpenDevice() !== null && this.extensionClient === null;
+  }
+
   attachAuthenticatedDevice(
     socket: WsWebSocket,
     identity: { authenticated: boolean; deviceId: string },
