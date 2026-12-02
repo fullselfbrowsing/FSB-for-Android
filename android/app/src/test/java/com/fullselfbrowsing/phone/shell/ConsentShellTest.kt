@@ -21,6 +21,12 @@ class ConsentShellTest {
     }
 
     @Test
+    fun relayConsentNamesTheClientAndNearbyStaysNearby() {
+        assertEquals("Nearby terminal", ConsentCopy.labelFor("fsb-device-pair", "agent.example"))
+        assertEquals("agent.example", ConsentCopy.labelFor("fsb-device-relay", "agent.example"))
+    }
+
+    @Test
     fun productAccentIsNotTheOverlayAccent() {
         assertEquals("ff6b35", FsbTokens.productAccent)
         assertEquals("ff8c00", FsbTokens.overlayAccent)

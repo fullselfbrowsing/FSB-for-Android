@@ -174,8 +174,10 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun beginPair(token: String) {
+    fun beginPair(token: String, dial: String = com.fullselfbrowsing.phone.bridge.PairingPayload.LOOPBACK, purpose: String = com.fullselfbrowsing.phone.bridge.PairingPayload.PURPOSE) {
         if (!com.fullselfbrowsing.phone.bridge.PairingPayload.consume(token)) return
+        bridge.pendingDial = dial
+        bridge.sessionPurpose = purpose
         bridge.openPair(token)
     }
 

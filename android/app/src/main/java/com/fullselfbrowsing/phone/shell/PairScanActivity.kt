@@ -46,10 +46,11 @@ class PairScanActivity : ComponentActivity() {
         }
         val service = PhoneAccessibilityService.active
         if (service != null) {
-            service.beginPair(parsed.token)
+            service.beginPair(parsed.token, parsed.dial, parsed.purpose)
         } else {
             PendingPair.save(filesDir, parsed.token)
         }
+        startActivity(android.content.Intent(this, ConsentActivity::class.java).putExtra(ConsentActivity.EXTRA_LABEL, ConsentCopy.labelFor(parsed.purpose, parsed.displayName)))
         Log.i(TAG, "Pairing QR accepted")
     }
 

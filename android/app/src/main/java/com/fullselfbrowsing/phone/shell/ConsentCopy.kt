@@ -3,6 +3,10 @@ package com.fullselfbrowsing.phone.shell
 object ConsentCopy {
     const val agentLabel = "Nearby terminal"
 
+    fun labelFor(purpose: String, displayName: String): String {
+        return if (purpose == "fsb-device-relay" && displayName.isNotBlank()) displayName else agentLabel
+    }
+
     const val whatWillRun = "An accessibility service a coding agent drives."
 
     const val task = "A nearby coding agent over stdio."

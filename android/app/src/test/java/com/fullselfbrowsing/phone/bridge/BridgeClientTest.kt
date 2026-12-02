@@ -24,6 +24,13 @@ class BridgeClientTest {
         assertFalse(PairingPayload.parse(qr(now + 1_000L, "ws://192.168.1.8:7225", "fsb-device-pair"), now).ok)
         assertFalse(PairingPayload.parse(qr(now + 1_000L, "ws://127.0.0.1:7225", "adb-pair"), now).ok)
         assertTrue(PairingPayload.parse(qr(now + 1_000L, "ws://localhost:7225", "fsb-device-pair"), now).ok)
+        val relay = PairingPayload.parse(qr(now + 1_000L, "wss://fsb-server.fly.dev/device", "fsb-device-relay", "agent.example"), now)
+        assertTrue(relay.ok)
+        assertEquals("agent.example", relay.displayName)
+        assertFalse(PairingPayload.parse(qr(now + 1_000L, "ws://fsb-server.fly.dev/device", "fsb-device-relay"), now).ok)
+        assertFalse(PairingPayload.parse(qr(now + 1_000L, "wss://fsb-server.fly.dev/device", "fsb-device-pair"), now).ok)
+        assertFalse(PairingPayload.parse(qr(now + 1_000L, "ws://127.0.0.1:7225", "fsb-device-relay"), now).ok)
+        assertTrue(PairingPayload.parse(qr(now + 1_000L, "ws://127.0.0.1:3847/device", "fsb-device-relay"), now).ok)
     }
 
     @Test
@@ -66,6 +73,22 @@ class BridgeClientTest {
         assertEquals("TOOL_ABSENT", missing.errorCode)
         val run = client.handle("""{"id":"t3","type":"mcp:execute-action","payload":{"tool":"run_task"}}""")
         assertEquals("TOOL_ABSENT", run.errorCode)
+        val relay = BridgeClient(TokenStore(Files.createTempDirectory("fsb-relay").toFile()), SafetySupervisor())
+        var gestured = false
+        relay.actionHandler = {
+            gestured = true
+            HandleResult(success = true, errorCode = null)
+        }
+        relay.sessionPurpose = PairingPayload.RELAY
+        val started = relay.handle("""{"id":"r1","type":"mcp:start-task","payload":{"handle":"task-1"}}""")
+        assertNotEquals("TOOL_ABSENT", started.errorCode)
+        assertEquals("needs_provider", started.payload["status"])
+        assertFalse(started.payload.values.any { it.toString().contains("completed") })
+        val status = relay.handle("""{"id":"r2","type":"mcp:execute-action","payload":{"tool":"get_task_status","handle":"task-1"}}""")
+        assertEquals("needs_provider", status.payload["status"])
+        val stopped = relay.handle("""{"id":"r3","type":"mcp:execute-action","payload":{"tool":"stop_task","handle":"task-1"}}""")
+        assertNotEquals("TOOL_ABSENT", stopped.errorCode)
+        assertFalse(gestured)
         for (type in listOf("mcp:read-page", "mcp:get-dom", "mcp:get-tabs", "mcp:capture-screenshot")) {
             val result = client.handle("""{"id":"r","type":"$type","payload":{}}""")
             assertNotEquals("TOOL_ABSENT", result.errorCode)
@@ -83,7 +106,7 @@ class BridgeClientTest {
         assertNotEquals("not-ready", result.errorCode)
     }
 
-    private fun qr(exp: Long, dial: String, purpose: String): String {
-        return """{"v":1,"purpose":"$purpose","token":"tok-$exp","exp":$exp,"dial":"$dial"}"""
+    private fun qr(exp: Long, dial: String, purpose: String, name: String = ""): String {
+        return """{"v":1,"purpose":"$purpose","token":"tok-$exp","exp":$exp,"dial":"$dial","name":"$name"}"""
     }
 }

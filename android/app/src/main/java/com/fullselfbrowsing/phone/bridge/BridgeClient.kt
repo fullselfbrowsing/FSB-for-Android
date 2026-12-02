@@ -33,6 +33,8 @@ class BridgeClient(
     var onConfirmation: ((String) -> Unit)? = null
     var onRefusal: ((String) -> Unit)? = null
     var contextProvider: (String) -> ActionContext = { ActionContext() }
+    var sessionPurpose: String = PairingPayload.PURPOSE
+    var pendingDial: String = PairingPayload.LOOPBACK
     var dropped: Boolean = false
         private set
     private var lastActionId: String? = null
@@ -67,6 +69,15 @@ class BridgeClient(
     fun handle(raw: String): HandleResult {
         val type = EnvelopeCodec.field(raw, "type") ?: ""
         val tool = EnvelopeCodec.field(raw, "tool")
+        if (sessionPurpose == PairingPayload.RELAY && (type == "mcp:start-task" || tool == "stop_task" || tool == "get_task_status")) {
+            val handle = EnvelopeCodec.field(raw, "handle") ?: "task"
+            if (type == "mcp:start-task") taskHandles.add(handle)
+            return HandleResult(
+                success = true,
+                errorCode = null,
+                payload = mapOf("handle" to handle, "status" to "needs_provider"),
+            )
+        }
         if (tool == "get_task_status" || tool in SafetySupervisor.ABSENT_TOOLS) {
             return HandleResult(success = false, errorCode = "TOOL_ABSENT")
         }
@@ -144,13 +155,15 @@ class BridgeClient(
 
     fun openPair(token: String): WebSocket {
         val frame = pairFrame(token)
-        return connect(PairingPayload.LOOPBACK, origin = null, firstFrame = frame.json)
+        return connect(activeDial(), origin = null, firstFrame = frame.json)
     }
 
     fun openAuth(deviceId: String, secret: String): WebSocket {
         val frame = authFrame(deviceId, secret)
-        return connect(PairingPayload.LOOPBACK, origin = frame.origin, firstFrame = frame.json)
+        return connect(activeDial(), origin = frame.origin, firstFrame = frame.json)
     }
+
+    private fun activeDial(): String = store.readDial() ?: pendingDial
 
     private fun connect(url: String, origin: String?, firstFrame: String): WebSocket {
         stopPing()
@@ -180,7 +193,7 @@ class BridgeClient(
             val deviceId = EnvelopeCodec.field(text, "deviceId") ?: return
             val secret = EnvelopeCodec.field(text, "secret") ?: return
             val expires = EnvelopeCodec.field(text, "expiresAt")?.toLongOrNull() ?: return
-            store.write(secret, deviceId, expires)
+            store.write(secret, deviceId, expires, activeDial())
             suppressReconnect += 1
             webSocket.close(1000, "paired")
             openAuth(deviceId, secret)
@@ -230,6 +243,7 @@ class BridgeClient(
 
     companion object {
         const val PING_MS = 25_000L
+        private val taskHandles = mutableSetOf<String>()
         private val ROUTED = setOf(
             "mcp:read-page",
             "mcp:get-dom",

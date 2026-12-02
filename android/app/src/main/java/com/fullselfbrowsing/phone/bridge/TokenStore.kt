@@ -4,10 +4,10 @@ import com.fullselfbrowsing.phone.indicator.KillSwitch
 import java.io.File
 
 class TokenStore(private val filesDir: File) {
-    fun write(secret: String, deviceId: String, expiresAt: Long) {
+    fun write(secret: String, deviceId: String, expiresAt: Long, dial: String = PairingPayload.LOOPBACK) {
         val file = File(filesDir, KillSwitch.SESSION_FILE)
         file.writeText(
-            "${KillSwitch.SECRET_KEY}=$secret\ndeviceId=$deviceId\nexpiresAt=$expiresAt\n",
+            "${KillSwitch.SECRET_KEY}=$secret\ndeviceId=$deviceId\nexpiresAt=$expiresAt\ndial=$dial\n",
         )
     }
 
@@ -16,6 +16,8 @@ class TokenStore(private val filesDir: File) {
     fun readDeviceId(): String? = readField("deviceId")
 
     fun readExpiresAt(): Long? = readField("expiresAt")?.toLongOrNull()
+
+    fun readDial(): String? = readField("dial")
 
     private fun readField(key: String): String? {
         val file = File(filesDir, KillSwitch.SESSION_FILE)

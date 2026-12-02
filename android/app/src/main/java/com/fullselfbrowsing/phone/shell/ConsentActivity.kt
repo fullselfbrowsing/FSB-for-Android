@@ -33,12 +33,16 @@ import androidx.compose.ui.unit.dp
 import com.fullselfbrowsing.phone.R
 
 class ConsentActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_LABEL = "agentLabel"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             FsbProductTheme {
-                ConsentScreen()
+                ConsentScreen(intent.getStringExtra(EXTRA_LABEL) ?: ConsentCopy.agentLabel)
             }
         }
     }
@@ -71,7 +75,7 @@ fun FsbProductTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun ConsentScreen() {
+fun ConsentScreen(agentLabel: String = ConsentCopy.agentLabel) {
     val motionScale = motionScale()
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -90,7 +94,7 @@ fun ConsentScreen() {
             )
             Spacer(modifier = Modifier.height(if (motionScale == 0f) 12.dp else 8.dp))
             Text(
-                text = ConsentCopy.agentLabel,
+                text = agentLabel,
                 style = MaterialTheme.typography.titleMedium,
             )
             Spacer(modifier = Modifier.height(16.dp))
