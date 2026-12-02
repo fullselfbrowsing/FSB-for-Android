@@ -1,0 +1,10 @@
+{
+  "name": "fsb-server-harness",
+  "private": true,
+  "type": "module",
+  "description": "Local Express 4 stand-in for the existing fsb-server process. Not a second app.",
+  "dependencies": {
+    "express": "4.22.3",
+    "ws": "8.19.0"
+  }
+}

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { startHarness } from '../src/harness.ts';
 
-const packageRoot = dirname(fileURLToPath(new URL('..', import.meta.url)));
+const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 
 function listData(): string[] | null {
   if (!existsSync('/data')) return null;
