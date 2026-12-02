@@ -170,7 +170,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             val store = TokenStore(filesDir)
             val id = store.readDeviceId()
             val secret = store.readSecret()
-            if (id != null && secret != null) client.openAuth(id, secret)
+            if (id != null && secret != null) {
+                client.sessionPurpose = store.readPurpose() ?: com.fullselfbrowsing.phone.bridge.PairingPayload.PURPOSE
+                client.openAuth(id, secret)
+            }
         }
     }
 

@@ -11,6 +11,10 @@ object ConsentCopy {
 
     const val task = "A nearby coding agent over stdio."
 
+    fun taskFor(label: String): String {
+        return if (label == agentLabel) task else "A remote coding agent over the relay."
+    }
+
     const val allowedPackages =
         "Apps the person opens, except the no-go list this release refuses."
 

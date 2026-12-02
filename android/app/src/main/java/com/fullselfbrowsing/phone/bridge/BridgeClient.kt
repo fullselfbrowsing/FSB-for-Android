@@ -193,7 +193,7 @@ class BridgeClient(
             val deviceId = EnvelopeCodec.field(text, "deviceId") ?: return
             val secret = EnvelopeCodec.field(text, "secret") ?: return
             val expires = EnvelopeCodec.field(text, "expiresAt")?.toLongOrNull() ?: return
-            store.write(secret, deviceId, expires, activeDial())
+            store.write(secret, deviceId, expires, activeDial(), sessionPurpose)
             suppressReconnect += 1
             webSocket.close(1000, "paired")
             openAuth(deviceId, secret)

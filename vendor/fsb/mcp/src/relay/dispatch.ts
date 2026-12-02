@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { normalizeRefSelector } from '../phone/ref-selector.ts';
+import { PARAM_TRANSFORMS, TOOL_REGISTRY } from '../tools/schema-bridge.ts';
 import { currentBindingId, dispatchFrame, type DeviceResult } from './device-hub.ts';
 import { inflightCall, invocationKey, recall, remember, trackInflight } from './idempotency.ts';
 
@@ -31,17 +33,21 @@ async function send(bindingId: string, name: string, args: Record<string, unknow
   if (bindingId === 'disconnected') {
     return { success: false, errorCode: 'device_disconnected', mayHaveExecuted: false };
   }
-  const params = { ...args };
-  delete params.mcpReq;
-  delete params.http;
-  const type = reads[name] ?? 'mcp:execute-action';
-  const payload = type === 'mcp:execute-action' ? { tool: name, params } : params;
+  const frame = frameFor(name, args);
   const result = await dispatchFrame({
     bindingId,
     id: randomUUID(),
-    type,
-    payload,
+    type: frame.type,
+    payload: frame.payload,
   });
+  if (result.payload?.success === false) {
+    return {
+      success: false,
+      errorCode: typeof result.payload.errorCode === 'string' ? result.payload.errorCode : result.errorCode ?? 'not-ready',
+      mayHaveExecuted: result.mayHaveExecuted ?? false,
+      payload: result.payload,
+    };
+  }
   if (result.payload && result.success) {
     return { success: true, payload: result.payload };
   }
@@ -50,4 +56,20 @@ async function send(bindingId: string, name: string, args: Record<string, unknow
     errorCode: result.errorCode ?? 'device_disconnected',
     mayHaveExecuted: result.mayHaveExecuted ?? false,
   };
+}
+
+const taskTools = new Set(['complete_task', 'partial_task', 'fail_task']);
+
+function frameFor(name: string, args: Record<string, unknown>): { type: string; payload: Record<string, unknown> } {
+  const cleaned = { ...args };
+  delete cleaned.mcpReq;
+  delete cleaned.http;
+  const transform = PARAM_TRANSFORMS[name];
+  const params = normalizeRefSelector(transform ? transform(cleaned) : cleaned);
+  if (taskTools.has(name)) return { type: 'mcp:task-status', payload: { tool: name, params } };
+  const read = reads[name];
+  if (read) return { type: read, payload: params };
+  const tool = TOOL_REGISTRY.find((entry) => entry.name === name);
+  const verb = tool?._contentVerb || tool?._cdpVerb || name;
+  return { type: 'mcp:execute-action', payload: { tool: verb, params } };
 }

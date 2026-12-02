@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from 'express';
 import { listBindings, livePairingQr, mintPairingToken, revokeBinding } from '../../../vendor/fsb/mcp/src/relay/device-hub.ts';
-import { lastConsentedAgentName } from './oauth.ts';
+import { lastConsentedAgentName, verifier } from './oauth.ts';
 
 function page(port: number): string {
   const consented = lastConsentedAgentName();
@@ -39,11 +39,26 @@ function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
+async function requirePageAuth(req: Request, res: Response, next: () => void): Promise<void> {
+  const header = req.headers.authorization;
+  const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice('Bearer '.length) : '';
+  try {
+    await verifier(token);
+    next();
+  } catch {
+    res.status(401).type('application/json').json({ error: 'invalid_token' });
+  }
+}
+
 export function attachPhonePage(app: Express, port: number): void {
-  app.get('/phone', (_req: Request, res: Response) => {
+  app.get('/phone', (req, res, next) => {
+    void requirePageAuth(req, res, next);
+  }, (_req: Request, res: Response) => {
     res.status(200).type('html').send(page(port));
   });
-  app.post('/phone/revoke', expressUrlEncoded, (req: Request, res: Response) => {
+  app.post('/phone/revoke', (req, res, next) => {
+    void requirePageAuth(req, res, next);
+  }, expressUrlEncoded, (req: Request, res: Response) => {
     const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
     revokeBinding(deviceId);
     res.redirect(303, '/phone');

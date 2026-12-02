@@ -99,7 +99,7 @@ fun ConsentScreen(agentLabel: String = ConsentCopy.agentLabel) {
             )
             Spacer(modifier = Modifier.height(16.dp))
             ConsentCard(title = "What will run", body = ConsentCopy.whatWillRun)
-            ConsentCard(title = "Task", body = ConsentCopy.task)
+            ConsentCard(title = "Task", body = ConsentCopy.taskFor(agentLabel))
             ConsentCard(title = "Allowed packages", body = ConsentCopy.allowedPackages)
             ConsentCard(title = "Duration", body = ConsentCopy.duration)
             Spacer(modifier = Modifier.height(8.dp))

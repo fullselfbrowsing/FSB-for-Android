@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { startHarness } from '../src/harness.ts';
-import { noteConsentedClient } from '../src/oauth.ts';
+import { accessToken } from './mcp-client.ts';
 
 process.env.FSB_OIDC_COOKIE_KEYS = 'test-cookie-key-not-committed';
 
 describe('connected agents page', { concurrency: false }, () => {
   test('GET /phone lists a binding and revoke closes the socket', async () => {
-    noteConsentedClient('https://agent.example/oauth-client');
     const harness = await startHarness();
     try {
-      const token = 'mcp-access-token-not-on-the-page';
+      const anonymous = await fetch(`${harness.url}/phone`);
+      assert.equal(anonymous.status, 401);
+      const token = await accessToken(harness);
       const first = await fetch(`${harness.url}/phone`, { headers: { authorization: `Bearer ${token}` } });
       const html = await first.text();
       assert.equal(html.includes('ff6b35'), true);
@@ -42,7 +43,7 @@ describe('connected agents page', { concurrency: false }, () => {
       const pairedText = await paired;
       const secret = JSON.parse(pairedText).payload.secret as string;
       assert.equal(typeof secret, 'string');
-      const listed = await (await fetch(`${harness.url}/phone`)).text();
+      const listed = await (await fetch(`${harness.url}/phone`, { headers: { authorization: `Bearer ${token}` } })).text();
       assert.equal(listed.includes(secret), false);
       assert.equal(listed.includes('agent.example'), true);
       const deviceId = JSON.parse(pairedText).payload.deviceId as string;
@@ -55,7 +56,7 @@ describe('connected agents page', { concurrency: false }, () => {
       const revoked = await fetch(`${harness.url}/phone/revoke`, {
         method: 'POST',
         redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ deviceId }),
       });
       assert.equal(revoked.status, 303);
