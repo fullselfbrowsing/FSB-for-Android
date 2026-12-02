@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import express, { type Request, type Response } from 'express';
+import { attachAuthorization } from './oauth.ts';
 
 export type Harness = {
   url: string;
@@ -12,7 +13,6 @@ export type Harness = {
 };
 
 const jsonPaths = [
-  '/mcp',
   '/.well-known/oauth-protected-resource',
   '/.well-known/oauth-protected-resource/mcp',
   '/.well-known/oauth-authorization-server',
@@ -49,11 +49,6 @@ export async function startHarness(): Promise<Harness> {
     next();
   });
 
-  for (const path of jsonPaths) {
-    app.all(path, jsonUnauthorized);
-  }
-  app.use('/oauth', jsonUnauthorized);
-
   const server = createServer(app);
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, _head: Buffer) => {
     const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -78,6 +73,11 @@ export async function startHarness(): Promise<Harness> {
     throw new Error('harness must bind 127.0.0.1');
   }
 
+  const authorization = attachAuthorization(app, info.port);
+  for (const path of jsonPaths) {
+    app.all(path, jsonUnauthorized);
+  }
+
   return {
     url: `http://127.0.0.1:${info.port}`,
     port: info.port,
@@ -85,6 +85,7 @@ export async function startHarness(): Promise<Harness> {
     logs,
     close: () =>
       new Promise((resolve, reject) => {
+        authorization.close();
         server.close((error) => (error ? reject(error) : resolve()));
       }),
   };
