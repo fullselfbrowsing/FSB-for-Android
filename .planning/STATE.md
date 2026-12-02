@@ -5,8 +5,9 @@ milestone_name: Whole architecture
 current_phase: 1
 current_phase_name: Measurement spike
 status: planning
-last_updated: 2026-12-01T00:00:00.000Z
-last_activity: 2026-12-01
+stopped_at: Phase 1 context gathered
+last_updated: "2026-12-02T01:27:18.760Z"
+last_activity: 2026-12-01 — Roadmap created for the whole architecture
 progress:
   total_phases: 7
   completed_phases: 0
@@ -82,6 +83,6 @@ None yet. A missing device or Fly credential is a log line, not a blocker.
 
 ## Session Continuity
 
-Last session: 2026-12-01
-Stopped at: Roadmap created. Phase 1 is ready to plan.
-Resume file: None
+Last session: 2026-12-02T01:27:18.756Z
+Stopped at: Phase 1 context gathered
+Resume file: .planning/phases/01-measurement-spike/01-CONTEXT.md
