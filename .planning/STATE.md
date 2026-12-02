@@ -4,15 +4,15 @@ milestone: v1.0
 milestone_name: Whole architecture
 current_phase: 1
 current_phase_name: Measurement spike
-status: executing
-stopped_at: Phase 1 context gathered
-last_updated: "2026-12-02T01:59:57.328Z"
+status: ready_to_plan
+stopped_at: Phase 1 complete (1/1) — ready to discuss Phase 2
+last_updated: 2026-12-02T02:33:08.661Z
 last_activity: 2026-12-02 -- Phase 1 planning complete
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 1
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -23,17 +23,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A coding agent completes a real cross-app task on the user's own Android phone over the existing FSB MCP contract, with the accessibility tree as the snapshot and the agent's round trip as the slow part.
-**Current focus:** Phase 1 — Measurement spike
+**Current focus:** Phase 2 — hub seam
 
 ## Current Position
 
 Phase: 1 of 7 (Measurement spike)
-Plan: — of TBD in current phase
-Status: Ready to execute
-Last activity: 2026-12-02 -- Phase 1 planning complete
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-02
 Progress: [░░░░░░░░░░] 0%
 
-**Current Phase:** 1
+**Current Phase:** 2
 **Current Phase Name:** Measurement spike
 **Total Phases:** 7
 
@@ -41,7 +41,7 @@ Progress: [░░░░░░░░░░] 0%
 
 **Velocity:**
 
-- Total plans completed: 0
+- Total plans completed: 1
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -50,6 +50,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | — | — | — | — |
+| 1 | 1 | - | - |
 
 **Recent Trend:**
 

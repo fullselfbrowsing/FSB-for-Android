@@ -65,7 +65,7 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [ ] **TS-SDK-PIN**: The vendored server stays on @modelcontextprotocol/sdk 1.29.0. v2 packages are a relay front door only. No v1-to-v2 codemod.
 ### Required product surfaces
 
-- [ ] **RD-SPIKE**: A throwaway mirror page produces a measurement table of tokens, fidelity, latency, and RecyclerView ref stability, or a logged device gap. android/ and vendor/fsb/ do not import it.
+- [x] **RD-SPIKE**: A throwaway mirror page produces a measurement table of tokens, fidelity, latency, and RecyclerView ref stability, or a logged device gap. android/ and vendor/fsb/ do not import it.
 - [ ] **RD-DESIGN**: Every user-visible surface uses the PR #173 tokens. Product accent is #ff6b35. Overlay accent is #ff8c00. They are not swapped. There is no polish phase and no Material You skin.
 - [ ] **RD-REMOTE**: The same cross-app task can run through the existing Fly app fsb-server. This run does not create a Fly app and does not deploy. A missing credential is logged.
 - [ ] **RD-OAUTH**: The relay is an OAuth 2.1 resource server: PKCE S256, protected-resource metadata, audience binding, user consent on every connection, no client_credentials. Tokens not issued for this server are rejected.
@@ -245,7 +245,7 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TS-NOT-TOOL | Phase 3 | Pending |
 | TS-VISIBILITY | Phase 3 | Pending |
 | TS-SDK-PIN | Phase 2 | Pending |
-| RD-SPIKE | Phase 1 | Pending |
+| RD-SPIKE | Phase 1 | Complete |
 | RD-DESIGN | Phase 3 | Pending |
 | RD-REMOTE | Phase 4 | Pending |
 | RD-OAUTH | Phase 4 | Pending |

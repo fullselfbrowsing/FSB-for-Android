@@ -17,7 +17,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - Integer phases (1, 2, 3): Planned milestone work
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
-- [ ] **Phase 1: Measurement spike** - Measure tokens, fidelity, latency, and ref stability; the spike is not the product
+- [x] **Phase 1: Measurement spike** - Measure tokens, fidelity, latency, and ref stability; the spike is not the product (completed 2026-12-02)
 - [ ] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only
 - [ ] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release
 - [ ] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying
@@ -37,10 +37,10 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
   2. Any grammar change is written in MEASUREMENTS.md before Phase 2 freezes tool-result fixtures and before Phase 3 commits the projector.
   3. The spike does not declare isAccessibilityTool and is not the product; it may be ugly.
   4. The repo-boundary check starts here and is re-checked in Phase 2, where TS-REPO is mapped: this phase does not push or open a pull request against fullselfbrowsing/FSB.
-**Plans:** 1 plan
+**Plans:** 1/1 plans complete
 
 Plans:
-- [ ] 01-01-PLAN.md — Throwaway spike harness: fixture serializer, ugly local page, measurement table, and import check
+- [x] 01-01-PLAN.md — Throwaway spike harness: fixture serializer, ugly local page, measurement table, and import check
 
 **Research:** skip — the spike is the research. Do not give it a product architecture.
 
