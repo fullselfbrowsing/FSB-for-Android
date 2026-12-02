@@ -19,11 +19,12 @@ export type DeviceResult = {
   payload?: Record<string, unknown>;
 };
 
-type PairToken = { expiresAt: number };
+type PairToken = { expiresAt: number; displayName: string };
 type Binding = {
   deviceId: string;
   secret: string;
   expiresAt: number;
+  displayName: string;
   socket?: DeviceSocket;
 };
 
@@ -38,11 +39,11 @@ const bindings = new Map<string, Binding>();
 const secretToDevice = new Map<string, string>();
 const waiters = new Map<string, Waiter>();
 
-export function mintPairingToken(now = Date.now()): { token: string; expiresAt: number } {
+export function mintPairingToken(now = Date.now(), displayName = 'agent.example'): { token: string; expiresAt: number; displayName: string } {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = now + pairTtlMs;
-  pairTokens.set(token, { expiresAt });
-  return { token, expiresAt };
+  pairTokens.set(token, { expiresAt, displayName });
+  return { token, expiresAt, displayName };
 }
 
 export function consumePairingToken(token: string, now = Date.now()):
@@ -54,7 +55,7 @@ export function consumePairingToken(token: string, now = Date.now()):
   const deviceId = randomUUID();
   const secret = randomBytes(32).toString('base64url');
   const expiresAt = now + bindingTtlMs;
-  bindings.set(deviceId, { deviceId, secret, expiresAt });
+  bindings.set(deviceId, { deviceId, secret, expiresAt, displayName: record.displayName });
   secretToDevice.set(secret, deviceId);
   return { ok: true, deviceId, secret, expiresAt };
 }
@@ -176,6 +177,40 @@ export function currentBindingId(now = Date.now()): string | undefined {
     }
   }
   return undefined;
+}
+
+export function listBindings(now = Date.now()): Array<{ deviceId: string; displayName: string; connected: boolean; expiresAt: number }> {
+  return [...bindings.values()].map((binding) => ({
+    deviceId: binding.deviceId,
+    displayName: binding.displayName,
+    connected: Boolean(binding.socket && binding.socket.readyState === openState && binding.expiresAt > now),
+    expiresAt: binding.expiresAt,
+  }));
+}
+
+export function revokeBinding(deviceId: string): boolean {
+  const binding = bindings.get(deviceId);
+  if (!binding) return false;
+  binding.socket?.close(1000, 'revoked');
+  secretToDevice.delete(binding.secret);
+  bindings.delete(deviceId);
+  disconnect(deviceId);
+  return true;
+}
+
+export function livePairingQr(port: number, now = Date.now()): string | null {
+  for (const [token, record] of pairTokens) {
+    if (now > record.expiresAt) continue;
+    return JSON.stringify({
+      v: 1,
+      purpose: 'fsb-device-relay',
+      token,
+      exp: record.expiresAt,
+      dial: `ws://127.0.0.1:${port}/device`,
+      name: record.displayName,
+    });
+  }
+  return null;
 }
 
 export function notifyDevice(bindingId: string, type: string, payload: Record<string, unknown>): boolean {
