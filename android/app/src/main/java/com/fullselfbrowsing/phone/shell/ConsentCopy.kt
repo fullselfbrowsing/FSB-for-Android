@@ -1,10 +1,17 @@
 package com.fullselfbrowsing.phone.shell
 
 object ConsentCopy {
-    const val whatWillRun = ""
-    const val task = ""
-    const val allowedPackages = ""
-    const val duration = ""
-    const val agentLabel = ""
-    const val restrictedSettings = ""
+    const val agentLabel = "Nearby terminal"
+
+    const val whatWillRun = "An accessibility service a coding agent drives."
+
+    const val task = "A nearby coding agent over stdio."
+
+    const val allowedPackages =
+        "Apps the person opens, except the no-go list this release refuses."
+
+    const val duration = "The binding lasts 60 days or until revoke."
+
+    const val restrictedSettings =
+        "Open App info and tap Allow restricted settings. That tap is still required."
 }

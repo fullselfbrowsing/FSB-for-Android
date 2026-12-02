@@ -5,7 +5,10 @@ plugins {
 
 android {
     namespace = "com.fullselfbrowsing.phone"
-    compileSdk = 36
+    // Compose BOM 2026.11.01 and core-ktx 1.19.1 require API 37.1+.
+    // targetSdk stays 36 so the app does not opt into newer runtime behavior.
+    compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.fullselfbrowsing.phone"
@@ -39,7 +42,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.activity:activity-compose")
+    implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.19.1")
     testImplementation("junit:junit:4.13.2")
 }
