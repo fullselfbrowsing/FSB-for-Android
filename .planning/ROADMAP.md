@@ -20,7 +20,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - [x] **Phase 1: Measurement spike** - Measure tokens, fidelity, latency, and ref stability; the spike is not the product (completed 2026-12-02)
 - [x] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only (completed 2026-12-02)
 - [x] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release (completed 2026-12-02)
-- [ ] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying
+- [x] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying (completed 2026-12-02)
 - [ ] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory
 - [ ] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind
 - [ ] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision

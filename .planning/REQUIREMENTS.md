@@ -67,17 +67,17 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 
 - [x] **RD-SPIKE**: A throwaway mirror page produces a measurement table of tokens, fidelity, latency, and RecyclerView ref stability, or a logged device gap. android/ and vendor/fsb/ do not import it.
 - [x] **RD-DESIGN**: Every user-visible surface uses the PR #173 tokens. Product accent is #ff6b35. Overlay accent is #ff8c00. They are not swapped. There is no polish phase and no Material You skin.
-- [ ] **RD-REMOTE**: The same cross-app task can run through the existing Fly app fsb-server. This run does not create a Fly app and does not deploy. A missing credential is logged.
-- [ ] **RD-OAUTH**: The relay is an OAuth 2.1 resource server: PKCE S256, protected-resource metadata, audience binding, user consent on every connection, no client_credentials. Tokens not issued for this server are rejected.
-- [ ] **RD-WIRES**: One relay endpoint speaks legacy Streamable HTTP and the 2026-07-28 stateless shape, modern-first.
-- [ ] **RD-DISCONNECT**: A dropped phone socket fails the in-flight call with device_disconnected inside the client timeout.
-- [ ] **RD-IDEMPOTENT**: A retry of the same handle returns the stored result and does not gesture again.
-- [ ] **RD-LONGACTION**: run_task, stop_task, and get_task_status are the long-action pattern on the relay. They are hidden, not faked, on the nearby-only surface.
-- [ ] **RD-FGS**: The outbound socket lives in the accessibility-service process. Foreground type is connectedDevice, or specialUse with the subtype property if a device rejects it. Never dataSync.
-- [ ] **RD-FCM**: FCM wake checks priority and falls back to a visible notification. FCM does not carry tool payloads.
-- [ ] **RD-DASHBOARD**: A connected-agents page lists bindings and can revoke one. When that surface exists, it can also show the pairing QR.
-- [ ] **RD-DIRECTORY**: server.json has a remotes[] entry and tool annotations sufficient for a later directory submission. Acceptance by Anthropic is not an exit criterion.
-- [ ] **RD-DUMBPIPE-DOC**: The dumb-pipe alternative is a short document. It is not implemented.
+- [x] **RD-REMOTE**: The same cross-app task can run through the existing Fly app fsb-server. This run does not create a Fly app and does not deploy. A missing credential is logged.
+- [x] **RD-OAUTH**: The relay is an OAuth 2.1 resource server: PKCE S256, protected-resource metadata, audience binding, user consent on every connection, no client_credentials. Tokens not issued for this server are rejected.
+- [x] **RD-WIRES**: One relay endpoint speaks legacy Streamable HTTP and the 2026-07-28 stateless shape, modern-first.
+- [x] **RD-DISCONNECT**: A dropped phone socket fails the in-flight call with device_disconnected inside the client timeout.
+- [x] **RD-IDEMPOTENT**: A retry of the same handle returns the stored result and does not gesture again.
+- [x] **RD-LONGACTION**: run_task, stop_task, and get_task_status are the long-action pattern on the relay. They are hidden, not faked, on the nearby-only surface.
+- [x] **RD-FGS**: The outbound socket lives in the accessibility-service process. Foreground type is connectedDevice, or specialUse with the subtype property if a device rejects it. Never dataSync.
+- [x] **RD-FCM**: FCM wake checks priority and falls back to a visible notification. FCM does not carry tool payloads.
+- [x] **RD-DASHBOARD**: A connected-agents page lists bindings and can revoke one. When that surface exists, it can also show the pairing QR.
+- [x] **RD-DIRECTORY**: server.json has a remotes[] entry and tool annotations sufficient for a later directory submission. Acceptance by Anthropic is not an exit criterion.
+- [x] **RD-DUMBPIPE-DOC**: The dumb-pipe alternative is a short document. It is not implemented.
 - [ ] **RD-VAULT**: list_credentials, fill_credential, list_payment_methods, and use_payment_method use Android Keystore and biometric unlock. The model sees ids and masked metadata only. Raw secrets never cross the socket.
 - [ ] **RD-TRIGGERS**: trigger, stop_trigger, get_trigger_status, and list_triggers run live-observe on the accessibility stream. refresh-poll is not implemented.
 - [ ] **RD-MEMORY**: search_memory, get_memory_stats, and get_site_guide are keyed by package. The store is 500 entries, 8 MB, keyword plus recency. Guides exist for a dozen apps chosen in planning.
@@ -143,9 +143,9 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TOOL-A13**: close_tab sends GLOBAL_ACTION_HOME and does not claim a force-stop.
 - [x] **TOOL-A14**: get_dom_snapshot returns the reduced JSON projection and keeps delta encoding.
 - [x] **TOOL-A15**: capture_screenshot returns a viewport JPEG. full_page, element, and device_mode are dropped.
-- [ ] **TOOL-A16**: run_task starts an on-phone loop and returns a handle. It is hidden until the remote phase.
-- [ ] **TOOL-A17**: stop_task stops that loop. It is hidden until the remote phase.
-- [ ] **TOOL-A18**: get_task_status reports the handle. It is hidden until the remote phase.
+- [x] **TOOL-A16**: run_task starts an on-phone loop and returns a handle. It is hidden until the remote phase.
+- [x] **TOOL-A17**: stop_task stops that loop. It is hidden until the remote phase.
+- [x] **TOOL-A18**: get_task_status reports the handle. It is hidden until the remote phase.
 - [ ] **TOOL-A19**: trigger starts live-observe on TYPE_WINDOW_CONTENT_CHANGED, filtered to a locator.
 - [ ] **TOOL-A20**: stop_trigger stops a live-observe trigger.
 - [ ] **TOOL-A21**: get_trigger_status reports a trigger.
@@ -247,17 +247,17 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TS-SDK-PIN | Phase 2 | Complete |
 | RD-SPIKE | Phase 1 | Complete |
 | RD-DESIGN | Phase 3 | Complete |
-| RD-REMOTE | Phase 4 | Pending |
-| RD-OAUTH | Phase 4 | Pending |
-| RD-WIRES | Phase 4 | Pending |
-| RD-DISCONNECT | Phase 4 | Pending |
-| RD-IDEMPOTENT | Phase 4 | Pending |
-| RD-LONGACTION | Phase 4 | Pending |
-| RD-FGS | Phase 4 | Pending |
-| RD-FCM | Phase 4 | Pending |
-| RD-DASHBOARD | Phase 4 | Pending |
-| RD-DIRECTORY | Phase 4 | Pending |
-| RD-DUMBPIPE-DOC | Phase 4 | Pending |
+| RD-REMOTE | Phase 4 | Complete |
+| RD-OAUTH | Phase 4 | Complete |
+| RD-WIRES | Phase 4 | Complete |
+| RD-DISCONNECT | Phase 4 | Complete |
+| RD-IDEMPOTENT | Phase 4 | Complete |
+| RD-LONGACTION | Phase 4 | Complete |
+| RD-FGS | Phase 4 | Complete |
+| RD-FCM | Phase 4 | Complete |
+| RD-DASHBOARD | Phase 4 | Complete |
+| RD-DIRECTORY | Phase 4 | Complete |
+| RD-DUMBPIPE-DOC | Phase 4 | Complete |
 | RD-VAULT | Phase 5 | Pending |
 | RD-TRIGGERS | Phase 5 | Pending |
 | RD-MEMORY | Phase 5 | Pending |
@@ -319,9 +319,9 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-A13 | Phase 3 | Complete |
 | TOOL-A14 | Phase 3 | Complete |
 | TOOL-A15 | Phase 3 | Complete |
-| TOOL-A16 | Phase 4 | Pending |
-| TOOL-A17 | Phase 4 | Pending |
-| TOOL-A18 | Phase 4 | Pending |
+| TOOL-A16 | Phase 4 | Complete |
+| TOOL-A17 | Phase 4 | Complete |
+| TOOL-A18 | Phase 4 | Complete |
 | TOOL-A19 | Phase 5 | Pending |
 | TOOL-A20 | Phase 5 | Pending |
 | TOOL-A21 | Phase 5 | Pending |
