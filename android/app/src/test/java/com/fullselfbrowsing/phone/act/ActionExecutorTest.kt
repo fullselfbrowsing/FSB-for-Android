@@ -1,0 +1,206 @@
+package com.fullselfbrowsing.phone.act
+
+import android.view.accessibility.AccessibilityEvent
+import com.fullselfbrowsing.phone.PhoneEventWiring
+import com.fullselfbrowsing.phone.indicator.OverlayBadge
+import com.fullselfbrowsing.phone.project.RefTable
+import com.fullselfbrowsing.phone.project.UiNode
+import com.fullselfbrowsing.phone.safety.PauseLatch
+import com.fullselfbrowsing.phone.safety.SafetySupervisor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ActionExecutorTest {
+    @Test
+    fun hubVerbsDispatchAndASnakeCaseNameDoesNot() {
+        val harness = harness()
+        seed(harness.refs)
+        val verbs = listOf(
+            "click",
+            "doubleClick",
+            "type",
+            "clearInput",
+            "toggleCheckbox",
+            "focus",
+            "selectTextRange",
+        )
+        for (verb in verbs) {
+            val before = harness.sink.total()
+            harness.executor.execute(frame(verb, """{"ref":"e5","text":"hi","startOffset":1,"endOffset":2}"""))
+            assertTrue(harness.sink.total() > before)
+        }
+        val hold = harness.executor.execute(frame("cdpClickAndHold", """{"x":10,"y":20,"holdMs":40}"""))
+        assertEquals(1, harness.sink.longClicks)
+        assertTrue(hold.success)
+        val inserted = harness.executor.execute(frame("cdpInsertText", """{"text":"hi"}"""))
+        assertTrue(inserted.success)
+        val scrolled = harness.executor.execute(frame("scroll", """{"direction":"down"}"""))
+        assertEquals(1, harness.sink.scrolls)
+        assertTrue(scrolled.success)
+        val entered = harness.executor.execute(frame("pressEnter", "{}"))
+        assertTrue(entered.success)
+        assertTrue(harness.sink.editorActions > 0)
+        val back = harness.executor.execute(frame("back", "{}"))
+        val goBack = harness.executor.execute(frame("go_back", "{}"))
+        assertEquals("sent", back.status)
+        assertNotEquals(back.status, goBack.status)
+        val editors = harness.sink.editorActions
+        val snake = harness.executor.execute(frame("press_enter", "{}"))
+        assertEquals(editors, harness.sink.editorActions)
+        assertFalse(snake.success)
+        assertNotEquals("sent", snake.status)
+    }
+
+    @Test
+    fun missingRefAndOpenGateDoNotGesture() {
+        val harness = harness()
+        val miss = harness.executor.execute(frame("click", """{"ref":"e5"}"""))
+        assertEquals("refStale", miss.errorCode)
+        assertEquals(0, harness.sink.total())
+        val hold = harness.executor.execute(frame("cdpClickAndHold", """{"x":1,"y":2,"holdMs":3}"""))
+        assertNotEquals("refStale", hold.errorCode)
+        harness.supervisor.gate.open("click")
+        harness.badge.setActing()
+        val frozen = harness.executor.execute(frame("pressEnter", "{}"))
+        assertEquals("confirmation_pending", frozen.errorCode)
+        assertEquals(0, harness.sink.editorActions)
+        assertNotEquals("ff6600", harness.badge.currentHex())
+    }
+
+    @Test
+    fun api30DoesNotTapKeysAndApi33MayCommit() {
+        val low = harness(sdk = 30)
+        seed(low.refs)
+        low.sink.setTextOk = false
+        val failed = low.executor.execute(frame("type", """{"ref":"e5","text":"hi"}"""))
+        assertEquals("ime_unavailable", failed.errorCode)
+        assertEquals(0, low.sink.keyTaps)
+        assertEquals(0, low.sink.imeCommits)
+        val high = harness(sdk = 33)
+        seed(high.refs)
+        high.sink.setTextOk = false
+        high.executor.execute(frame("type", """{"ref":"e5","text":"hi"}"""))
+        assertEquals(1, high.sink.imeCommits)
+        assertEquals(0, high.sink.keyTaps)
+    }
+
+    @Test
+    fun stuckWatchStopsAndATextChangeReportsEffect() {
+        val watch = StuckWatch()
+        assertEquals("continue", watch.note("same"))
+        assertEquals("continue", watch.note("same"))
+        assertEquals("stuck", watch.note("same"))
+        assertEquals("force-stop", watch.note("same"))
+        assertEquals("force-stop", watch.note("same"))
+        val harness = harness()
+        seed(harness.refs)
+        harness.tree = "before"
+        harness.sink.onClick = { harness.tree = "after" }
+        val result = harness.executor.execute(frame("click", """{"ref":"e5"}"""))
+        assertTrue(result.hadEffect)
+        assertTrue(result.changeReport?.containsKey("nodes_added") == true)
+        assertFalse(harness.executor.logSink.contains("s3cret-views"))
+        assertFalse(harness.executor.logSink.contains("see you at 7"))
+    }
+
+    @Test
+    fun touchStartCancelsThroughTheServiceHandler() {
+        val sink = RecordingSink()
+        val latch = PauseLatch()
+        PhoneEventWiring.onAccessibilityEvent(
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,
+            sink,
+            latch,
+        )
+        assertEquals(1, sink.cancelled)
+        assertTrue(latch.paused)
+        val service = java.io.File(
+            System.getProperty("fsb.repo.root"),
+            "android/app/src/main/java/com/fullselfbrowsing/phone/PhoneAccessibilityService.kt",
+        ).readText()
+        assertTrue(service.contains("TYPE_TOUCH_INTERACTION_START"))
+        assertTrue(service.contains("PlatformGestureSink"))
+        assertFalse(service.contains("SpyGestureSink"))
+    }
+
+    private fun frame(tool: String, params: String): String {
+        return """{"id":"1","type":"mcp:execute-action","payload":{"tool":"$tool","params":$params}}"""
+    }
+
+    private fun seed(refs: RefTable) {
+        repeat(5) { index ->
+            refs.assign(UiNode(windowId = 1, resourceId = "n$index", className = "android.widget.Button", text = "n$index"))
+        }
+    }
+
+    private fun harness(sdk: Int = 33): Harness {
+        val sink = RecordingSink()
+        val refs = RefTable()
+        val badge = OverlayBadge()
+        val supervisor = SafetySupervisor()
+        val holder = Harness(sink, refs, badge, supervisor, sdk)
+        holder.executor = ActionExecutor(
+            supervisor = supervisor,
+            sink = sink,
+            refs = refs,
+            badge = badge,
+            sdk = sdk,
+            tree = { holder.tree },
+        )
+        return holder
+    }
+}
+
+class Harness(
+    val sink: RecordingSink,
+    val refs: RefTable,
+    val badge: OverlayBadge,
+    val supervisor: SafetySupervisor,
+    val sdk: Int,
+) {
+    lateinit var executor: ActionExecutor
+    var tree: String = "same"
+}
+
+class RecordingSink : GestureSink {
+    var clicks = 0
+    var longClicks = 0
+    var tapCentres = 0
+    var imeCommits = 0
+    var editorActions = 0
+    var enterKeys = 0
+    var focuses = 0
+    var selections = 0
+    var scrolls = 0
+    var globalBacks = 0
+    var cancelled = 0
+    var keyTaps = 0
+    var setTextOk = true
+    var onClick: () -> Unit = {}
+
+    override fun click() {
+        clicks += 1
+        onClick()
+    }
+
+    override fun longClick() { longClicks += 1 }
+    override fun tapCentre() { tapCentres += 1 }
+    override fun setText(text: String): Boolean {
+        keyTaps += 0
+        return setTextOk
+    }
+
+    override fun imeCommit(text: String) { imeCommits += 1 }
+    override fun editorAction() { editorActions += 1 }
+    override fun enterKey() { enterKeys += 1 }
+    override fun focus() { focuses += 1 }
+    override fun setSelection(start: Int, end: Int) { selections += 1 }
+    override fun scroll(forward: Boolean) { scrolls += 1 }
+    override fun globalBack() { globalBacks += 1 }
+    override fun cancelInFlight() { cancelled += 1 }
+
+    fun total(): Int = clicks + longClicks + tapCentres + imeCommits + editorActions + enterKeys + focuses + selections + scrolls + globalBacks
+}
