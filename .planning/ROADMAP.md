@@ -97,7 +97,45 @@ The server half of TS-QR and TS-NEARBY is proven here: a terminal QR a fake sock
   4. install --phone uses ADB and an explicit serial, prints a single-use QR that expires in 60 seconds, does not log the payload, and does not claim ADB skips Restricted Settings; product accent is #ff6b35 and overlay accent is #ff8c00, and they are not swapped.
   5. JVM tests for grammar, hash, envelope, tool classification, and the safety rules pass without a device; the cross-app demo runs if an emulator can run it, otherwise the gap is logged; run_task, stop_task, and get_task_status are not advertised and not faked.
 
-**Plans**: TBD
+**Plans:** 0/9 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 03-01-PLAN.md — Consent shell, locked tokens, and the forbidden-flag scan
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 03-02-PLAN.md — Indicator, overlay badge, and kill switch
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 03-03-PLAN.md — Safety supervisor, confirmation freeze, and hidden-tool refusals
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 03-04-PLAN.md — QR scan and the loopback envelope client
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 03-05-PLAN.md — Snapshot grammar, refs, and password mask
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 03-06-PLAN.md — Direct actions, verifier, and stuck stop
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 03-07-PLAN.md — Coordinate, scroll, and app-switch tools
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 03-08-PLAN.md — Reads, screenshot fallback, recorder, and absent tools
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [ ] 03-09-PLAN.md — install --phone and the cross-app gap log
+
 **UI hint**: yes
 **Research:** targeted only — the confirmation control the frozen executor cannot reach, and the API 30-32 path when ACTION_SET_TEXT fails. Do not re-research whether the rails exist.
 
@@ -205,7 +243,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 |-------|----------------|--------|-----------|
 | 1. Measurement spike | 0/1 | Planned | - |
 | 2. Hub seam | 0/3 | Not started | - |
-| 3. Nearby phone | 0/TBD | Not started | - |
+| 3. Nearby phone | 0/9 | Planned | - |
 | 4. Remote phone | 0/TBD | Not started | - |
 | 5. Vault, triggers, memory | 0/TBD | Not started | - |
 | 6. Capabilities, replay, classifier | 0/TBD | Not started | - |
