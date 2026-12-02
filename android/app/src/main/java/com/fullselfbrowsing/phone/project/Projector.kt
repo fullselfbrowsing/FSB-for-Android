@@ -1,0 +1,119 @@
+package com.fullselfbrowsing.phone.project
+
+import com.fullselfbrowsing.phone.safety.DataMark
+import com.fullselfbrowsing.phone.safety.MaskNode
+import com.fullselfbrowsing.phone.safety.PasswordMask
+
+class Projector(private val refs: RefTable = RefTable()) {
+    val logSink = StringBuilder()
+
+    fun project(fixture: Fixture, charCap: Int = 12_000, elementCap: Int = 80): SnapshotResult {
+        val kept = fixture.nodes.filter { WindowFilter.keep(it.copy(packageName = it.packageName.ifBlank { fixture.packageName })) }
+        val regions = linkedMapOf(
+            "Dialog" to ArrayList<String>(),
+            "Navigation" to ArrayList<String>(),
+            "Header" to ArrayList<String>(),
+            "Main Content" to ArrayList<String>(),
+            "Sidebar" to ArrayList<String>(),
+            "Footer" to ArrayList<String>(),
+        )
+        var keyboard = "hidden"
+        var elements = 0
+        var focused = "none"
+        var scroll = "none"
+        fun walk(node: UiNode) {
+            val stamped = node.copy(packageName = node.packageName.ifBlank { fixture.packageName })
+            if (!WindowFilter.keep(stamped)) return
+            if (stamped.scrollable) scroll = "scrollable"
+            if (stamped.focused) focused = stamped.resourceId.ifBlank { stamped.className }
+            if (isKeyboard(stamped)) {
+                keyboard = "visible"
+                return
+            }
+            if (elements < elementCap.coerceAtMost(250)) {
+                val masked = PasswordMask.maskBeforeAppend(
+                    MaskNode(
+                        text = stamped.text,
+                        hint = stamped.hint,
+                        contentDescription = stamped.contentDescription,
+                        password = stamped.password,
+                    ),
+                )
+                val ref = refs.assign(stamped)
+                elements += 1
+                val role = role(stamped)
+                val label = masked.text.ifBlank { masked.contentDescription }.ifBlank { role }
+                val passwordMark = if (stamped.password) " [password]" else ""
+                regions.getValue(region(stamped)).add("`$ref` $role \"$label\"$passwordMark")
+            }
+            stamped.children.forEach { walk(it) }
+        }
+        kept.forEach { walk(it) }
+        val header = buildString {
+            append("# ").append(fixture.appLabel.ifBlank { fixture.packageName }).append('\n')
+            append("> App: ").append(fixture.packageName)
+            append(" (").append(fixture.appLabel).append(")")
+            append(" | Activity: ").append(fixture.activity)
+            append(" | Scroll: ").append(scroll)
+            append(" | Keyboard: ").append(keyboard)
+            append(" | Viewport: ").append(fixture.viewport.ifBlank { "unknown" })
+            append(" | Focus: ").append(focused)
+            append('\n')
+        }
+        val body = buildString {
+            append(header)
+            for ((name, lines) in regions) {
+                append("\n## ").append(name).append('\n')
+                if (lines.isEmpty()) append("(none)\n") else lines.forEach { append(it).append('\n') }
+            }
+            append("\n## Keyboard\n")
+            append(keyboard).append('\n')
+        }
+        val limited = if (body.length > charCap.coerceAtMost(32_000)) {
+            header + "\n[truncated]\n"
+        } else {
+            body
+        }
+        logSink.append("elements=").append(elements)
+        return SnapshotResult(
+            success = true,
+            tool = "get_page_snapshot",
+            snapshot = DataMark.wrap(limited),
+            elementCount = elements,
+            url = "app://${fixture.packageName}/${fixture.activity}",
+            tabId = fixture.windowId.toString(),
+        )
+    }
+
+    private fun region(node: UiNode): String {
+        val blob = (node.className + " " + node.resourceId).lowercase()
+        return when {
+            blob.contains("dialog") -> "Dialog"
+            blob.contains("navigation") || blob.contains("nav") -> "Navigation"
+            blob.contains("header") || blob.contains("toolbar") -> "Header"
+            blob.contains("sidebar") -> "Sidebar"
+            blob.contains("footer") -> "Footer"
+            else -> "Main Content"
+        }
+    }
+
+    private fun isKeyboard(node: UiNode): Boolean {
+        val blob = node.className.lowercase()
+        return blob.contains("keyboard") || blob.contains("inputmethod")
+    }
+
+    private fun role(node: UiNode): String {
+        val name = node.className.substringAfterLast('.')
+        return when {
+            name == "EditText" -> "textbox"
+            name == "Button" || name == "ImageButton" -> "button"
+            name == "CheckBox" -> "checkbox"
+            name == "Switch" -> "switch"
+            name == "RadioButton" -> "radio"
+            name == "Spinner" -> "combobox"
+            name == "SeekBar" -> "slider"
+            name == "TextView" && node.clickable -> "button"
+            else -> "text"
+        }
+    }
+}

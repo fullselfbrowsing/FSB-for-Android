@@ -72,7 +72,7 @@ class ProjectorTest {
             packageName = "com.fullselfbrowsing.phone",
             windowType = 2032,
         )
-        val result = Projector().project(Fixture(nodes = listOf(own), packageName = own.packageName, appLabel = "Phone", activity = ".Confirm"))
+        val result = Projector().project(Fixture(nodes = listOf(own), packageName = own.packageName, appLabel = "Phone", activity = ".Home"))
         assertFalse(result.snapshot.contains("Confirm"))
         assertFalse(result.snapshot.contains("Allow"))
         val service = repoFile("android/app/src/main/java/com/fullselfbrowsing/phone/PhoneAccessibilityService.kt").readText()

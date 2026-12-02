@@ -15,6 +15,7 @@ class BridgeClient(
 ) {
     var supervisorSawActionBeforeResult: Boolean = false
         private set
+    var snapshotProvider: (() -> HandleResult)? = null
     private var lastActionId: String? = null
     val backoffMs = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
 
@@ -38,6 +39,10 @@ class BridgeClient(
         val tool = EnvelopeCodec.field(raw, "tool")
         if (tool == "get_task_status" || tool in SafetySupervisor.ABSENT_TOOLS) {
             return HandleResult(success = false, errorCode = "TOOL_ABSENT")
+        }
+        if (type == "mcp:get-page-snapshot") {
+            supervisor.decide(PhoneAction(tool = "get_page_snapshot", frameType = type))
+            return snapshotProvider?.invoke() ?: HandleResult(success = false, errorCode = "not-ready")
         }
         if (type == "mcp:execute-action") {
             supervisorSawActionBeforeResult = true
@@ -105,7 +110,11 @@ class Outbound(val type: String, val json: String, val origin: String?) {
 
 class AuthResult(val ok: Boolean)
 
-class HandleResult(val success: Boolean, val errorCode: String?)
+class HandleResult(
+    val success: Boolean,
+    val errorCode: String?,
+    val payload: Map<String, Any?> = emptyMap(),
+)
 
 interface DeviceSocket {
     fun open(url: String, origin: String?, firstFrame: String): WebSocket

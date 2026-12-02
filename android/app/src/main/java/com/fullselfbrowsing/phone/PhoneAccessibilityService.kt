@@ -12,9 +12,22 @@ import com.fullselfbrowsing.phone.indicator.AgentNotifier
 import com.fullselfbrowsing.phone.indicator.KillSwitch
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
 import com.fullselfbrowsing.phone.indicator.VolumeChord
+import com.fullselfbrowsing.phone.bridge.BridgeClient
+import com.fullselfbrowsing.phone.bridge.HandleResult
+import com.fullselfbrowsing.phone.bridge.TokenStore
+import com.fullselfbrowsing.phone.project.Fixture
+import com.fullselfbrowsing.phone.project.Projector
+import com.fullselfbrowsing.phone.project.UiNode
+import com.fullselfbrowsing.phone.project.WindowMapper
+import com.fullselfbrowsing.phone.safety.SafetySupervisor
 
 class PhoneAccessibilityService : AccessibilityService() {
     val badge = OverlayBadge()
+    val bridge: BridgeClient by lazy {
+        BridgeClient(TokenStore(filesDir), SafetySupervisor()).also { client ->
+            client.snapshotProvider = { projectSnapshot() }
+        }
+    }
     private lateinit var notifier: AgentNotifier
     private var mediaSession: MediaSession? = null
 
@@ -60,6 +73,38 @@ class PhoneAccessibilityService : AccessibilityService() {
         badge.hide()
         if (active === this) active = null
         super.onDestroy()
+    }
+
+    private fun projectSnapshot(): HandleResult {
+        val nodes = readWindows()
+        val result = Projector().project(
+            Fixture(
+                nodes = nodes,
+                packageName = packageName,
+                appLabel = "Phone",
+                activity = ".Service",
+            ),
+        )
+        return HandleResult(
+            success = result.success,
+            errorCode = null,
+            payload = mapOf(
+                "tool" to result.tool,
+                "snapshot" to result.snapshot,
+                "elementCount" to result.elementCount,
+                "url" to result.url,
+                "tabId" to result.tabId,
+            ),
+        )
+    }
+
+    fun readWindows(): List<UiNode> {
+        val windows = getWindows()
+        return try {
+            WindowMapper.map(windows ?: emptyList())
+        } finally {
+            windows?.forEach { window -> window.recycle() }
+        }
     }
 
     private fun stopAgent() {
