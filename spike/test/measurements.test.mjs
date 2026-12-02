@@ -147,10 +147,35 @@ test('full table records tokens, fidelity, latency, and ref stability', () => {
       const text = readFileSync(join(spikeRoot, 'serialized', file), 'utf8');
       assert.equal(text.includes('s3cret-views'), false, file);
     }
+
+    const stable = (markdown) => markdown.replace(/fixture-local:\d+/g, 'fixture-local:N');
+    const committed = readFileSync(join(repoRoot, 'spike', 'MEASUREMENTS.md'), 'utf8');
+    assert.equal(stable(committed), stable(measurements));
+    assert.equal(committed.includes('s3cret-views'), false);
+    for (const name of readdirSync(join(repoRoot, 'spike', 'serialized'))) {
+      const committedDoc = JSON.parse(readFileSync(join(repoRoot, 'spike', 'serialized', name), 'utf8'));
+      const freshDoc = JSON.parse(readFileSync(join(spikeRoot, 'serialized', name), 'utf8'));
+      assert.deepEqual(committedDoc, freshDoc);
+      assert.equal(committedDoc.tokens, Math.ceil(committedDoc.projection.length / 4));
+      assert.equal(JSON.stringify(committedDoc).includes('s3cret-views'), false);
+    }
   } finally {
     delete process.env.SPIKE_ROOT;
     rmSync(spikeRoot, { recursive: true, force: true });
   }
+});
+
+test('a partial run does not replace the committed nine-row table', () => {
+  const before = fingerprint(join(repoRoot, 'spike', 'MEASUREMENTS.md'));
+  const result = spawnSync(process.execPath, ['spike/run.mjs', '--fixture', 'views'], {
+    cwd: repoRoot,
+    env: { ...process.env, SPIKE_SKIP_ADB: '1' },
+    encoding: 'utf8',
+  });
+  delete process.env.SPIKE_ROOT;
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /refusing to replace the nine-row table/);
+  assert.equal(fingerprint(join(repoRoot, 'spike', 'MEASUREMENTS.md')), before);
 });
 
 test('fixture flags still write views and the recycler pair', () => {

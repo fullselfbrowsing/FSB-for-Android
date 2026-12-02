@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -244,6 +244,15 @@ export async function run(argv = process.argv, env = process.env) {
     return 1;
   }
   const root = outputRoot(env);
+  const destination = join(root, 'MEASUREMENTS.md');
+  const shrinkingCommittedTable = root === spikeDir
+    && requested
+    && existsSync(destination)
+    && /Compose-with-testTags/.test(readFileSync(destination, 'utf8'));
+  if (shrinkingCommittedTable) {
+    process.stderr.write('refusing to replace the nine-row table; set SPIKE_ROOT or run with no --fixture\n');
+    return 1;
+  }
   const rows = [];
   const names = requested === 'views' ? ['views'] : (!requested ? SINGLE_FIXTURES : []);
   if (includeSingles) {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,5 +101,59 @@ test('import boundary and loopback tap route', async () => {
     rmSync(spikeRoot, { recursive: true, force: true });
     rmSync(badRoot, { recursive: true, force: true });
     rmSync(cleanRoot, { recursive: true, force: true });
+  }
+});
+
+test('check fails on disguised urls, symlink imports, and named gradle paths', () => {
+  const root = mkdtempSync(join(tmpdir(), 'spike-check-bypass-'));
+  try {
+    mkdirSync(join(root, 'spike'), { recursive: true });
+    writeFileSync(join(root, 'spike', 'leak.mjs'), 'const url = "http://127.0.0.1.evil.example/collect";\n');
+    const dotted = spawnSync(process.execPath, ['spike/check.mjs', '--root', root], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(dotted.status, 1, dotted.stderr);
+
+    writeFileSync(join(root, 'spike', 'leak.mjs'), 'const url = "ws://evil.example/collect";\n');
+    const socket = spawnSync(process.execPath, ['spike/check.mjs', '--root', root], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(socket.status, 1, socket.stderr);
+
+    writeFileSync(join(root, 'spike', 'leak.mjs'), 'const url = "http://127.0.0.1/local";\n');
+    const loopback = spawnSync(process.execPath, ['spike/check.mjs', '--root', root], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(loopback.status, 0, loopback.stderr);
+
+    const hidden = join(root, 'hidden.kt');
+    writeFileSync(hidden, 'implementation(project(":spike"))\n');
+    mkdirSync(join(root, 'android'), { recursive: true });
+    symlinkSync(hidden, join(root, 'android', 'Hidden.kt'));
+    const linked = spawnSync(process.execPath, ['spike/check.mjs', '--root', root], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(linked.status, 1, linked.stderr);
+
+    rmSync(join(root, 'android', 'Hidden.kt'));
+    writeFileSync(join(root, 'android', 'Named.kt'), 'implementation(project(path = ":spike"))\n');
+    const named = spawnSync(process.execPath, ['spike/check.mjs', '--root', root], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(named.status, 1, named.stderr);
+
+    writeFileSync(join(root, 'android', 'Named.kt'), 'includeBuild("../spike")\n');
+    const included = spawnSync(process.execPath, ['spike/check.mjs', '--root', root], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(included.status, 1, included.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

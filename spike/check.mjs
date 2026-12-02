@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -13,17 +13,32 @@ function readFlag(argv, name) {
   return argv[index + 1];
 }
 
-function listFiles(dir) {
+function listFiles(dir, seen = new Set()) {
   if (!existsSync(dir)) return [];
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isSymbolicLink()) continue;
-    if (entry.isDirectory()) {
-      files.push(...listFiles(path));
+    let stat = entry;
+    if (entry.isSymbolicLink()) {
+      try {
+        stat = statSync(path);
+      } catch {
+        continue;
+      }
+    }
+    let real;
+    try {
+      real = realpathSync(path);
+    } catch {
       continue;
     }
-    if (entry.isFile()) files.push(path);
+    if (seen.has(real)) continue;
+    seen.add(real);
+    if (stat.isDirectory()) {
+      files.push(...listFiles(path, seen));
+      continue;
+    }
+    if (stat.isFile()) files.push(path);
   }
   return files;
 }
@@ -33,16 +48,23 @@ function readText(path) {
 }
 
 function hasSpikeImport(text) {
-  if (/['"][^'"]*spike\/[^'"]*['"]/.test(text)) return true;
-  if (/project\s*\(\s*['"]:spike['"]\s*\)/.test(text)) return true;
-  if (/include\s*\(?\s*['"][^'"]*spike[^'"]*['"]/.test(text)) return true;
+  if (/['"`][^'"`]*spike\/[^'"`]*['"`]/.test(text)) return true;
+  if (/project\s*\(\s*(?:path\s*=\s*)?['"]:spike['"]\s*\)/.test(text)) return true;
+  if (/include(?:Build)?\s*\(?\s*['"][^'"]*spike[^'"]*['"]/.test(text)) return true;
   return false;
 }
 
 function hasBadUrl(text) {
-  if (text.includes('https://')) return true;
+  if (text.includes('https://') || /wss?:\/\//i.test(text)) return true;
   const urls = text.match(/http:\/\/[^\s'")\]]*/g) || [];
-  return urls.some((url) => !url.startsWith('http://127.0.0.1'));
+  return urls.some((raw) => {
+    try {
+      const url = new URL(raw);
+      return url.hostname !== '127.0.0.1' || url.username !== '' || url.password !== '';
+    } catch {
+      return true;
+    }
+  });
 }
 
 function spikeSources(root) {
