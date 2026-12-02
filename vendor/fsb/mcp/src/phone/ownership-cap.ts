@@ -50,6 +50,10 @@ export function claimedAgentIds(): string[] {
   return [...claimed];
 }
 
+export function releaseAgent(agentId: string): void {
+  claimed.delete(agentId);
+}
+
 export function resetAgentClaims(): void {
   claimed.clear();
 }

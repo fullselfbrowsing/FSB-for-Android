@@ -245,13 +245,31 @@ function withLocalRecords(state: BridgeAuthState): BridgeAuthState {
     }
     : state;
   if (!localSession) pinSession(pinned);
+  const fileHasDevices = Array.isArray(pinned.devices);
   const devices = [...(pinned.devices ?? [])];
-  for (const record of localDevices) {
-    if (!devices.some((entry) => entry.deviceId === record.deviceId)) devices.push(record);
+  if (!fileHasDevices) {
+    for (const record of localDevices) {
+      if (!devices.some((entry) => entry.deviceId === record.deviceId)) devices.push(record);
+    }
+  } else {
+    for (let index = localDevices.length - 1; index >= 0; index -= 1) {
+      if (!devices.some((entry) => entry.deviceId === localDevices[index].deviceId)) {
+        localDevices.splice(index, 1);
+      }
+    }
   }
+  const fileHasTokens = Array.isArray(state.pairingTokens);
   const pairingTokens = [...(state.pairingTokens ?? [])];
-  for (const record of localTokens) {
-    if (!pairingTokens.some((entry) => entry.token === record.token)) pairingTokens.push(record);
+  if (!fileHasTokens) {
+    for (const record of localTokens) {
+      if (!pairingTokens.some((entry) => entry.token === record.token)) pairingTokens.push(record);
+    }
+  } else {
+    for (let index = localTokens.length - 1; index >= 0; index -= 1) {
+      if (!pairingTokens.some((entry) => entry.token === localTokens[index].token)) {
+        localTokens.splice(index, 1);
+      }
+    }
   }
   return {
     ...pinned,

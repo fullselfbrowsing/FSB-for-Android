@@ -12,7 +12,6 @@
 
 import { randomUUID } from 'node:crypto';
 import type { WebSocketBridge } from './bridge.js';
-import { claimAgent } from './phone/ownership-cap.js';
 import type { McpClientInventory } from './client-inventory.js';
 
 const SCOPE_LOG_PREFIX = '[FSB AgentScope]';
@@ -137,17 +136,6 @@ export class AgentScope {
           Object.keys(suppliedPlatforms).length > 0
         ) {
           payload.platforms = { ...suppliedPlatforms };
-        }
-
-        if (bridge.hasAuthenticatedDevice()) {
-          const claim = claimAgent(randomUUID());
-          if (!claim.ok) {
-            const error = new Error('AGENT_CAP_REACHED') as Error & { code?: string; cap?: number; active?: number };
-            error.code = 'AGENT_CAP_REACHED';
-            error.cap = claim.cap;
-            error.active = claim.active;
-            throw error;
-          }
         }
 
         const result = await bridge.sendAndWait(

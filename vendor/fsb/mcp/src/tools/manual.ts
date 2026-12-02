@@ -202,7 +202,7 @@ async function execAction(
           // The extension's default /.fsb/ deny rule remains authoritative.
         }
         if (canonicalPath) {
-          outboundParams = { ...params, file_path: canonicalPath };
+          outboundParams = { ...outboundParams, file_path: canonicalPath };
           managedScreenshotAttested = true;
         }
       }

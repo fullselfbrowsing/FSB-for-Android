@@ -22,6 +22,7 @@ import {
   type RelayWelcome,
 } from './types.js';
 import { compareSecret, parseDeviceOrigin, stampDevice } from './phone/device-session.js';
+import { claimAgent, releaseAgent } from './phone/ownership-cap.js';
 import { consumePairingToken } from './phone/pair-qr.js';
 import { FSB_ERROR_MESSAGES } from './errors.js';
 import {
@@ -129,6 +130,8 @@ export class WebSocketBridge {
   private httpServer: Server | null = null;
   private extensionClient: WsWebSocket | null = null;
   private deviceClients = new Map<string, WsWebSocket>();
+  private pendingTargets = new Map<string, WsWebSocket>();
+  private deviceClaims = new Map<string, Set<string>>();
   private relayClients = new Map<string, WsWebSocket>();
   private relayCapabilities = new Map<string, Set<BridgeCapability>>();
   private activeExtRequests = new Map<string, ActiveExtRequest>();
@@ -277,11 +280,15 @@ export class WebSocketBridge {
     options?: { timeout?: number; onProgress?: (p: MCPResponse) => void },
   ): Promise<Record<string, unknown>> {
     const deviceTarget = this._soleOpenDevice();
+    if (deviceTarget && !this._deviceBindingLive(deviceTarget.deviceId)) {
+      this._closeExpiredDevice(deviceTarget.deviceId, deviceTarget.socket);
+    }
+    const liveDevice = this._soleOpenDevice();
     const extensionReady = this.mode === 'hub'
       && this.connected
       && this.extensionClient?.readyState === WebSocket.OPEN;
     const relayReady = this.mode === 'relay' && this.connected && this.hubConnection !== null;
-    if (!extensionReady && !deviceTarget && !relayReady) {
+    if (!extensionReady && !liveDevice && !relayReady) {
       console.error(`[FSB Bridge ${this.instanceId}] sendAndWait: NOT CONNECTED (mode=${this.mode})`);
       throw new Error(FSB_ERROR_MESSAGES['extension_not_connected']);
     }
@@ -289,7 +296,20 @@ export class WebSocketBridge {
     const id = this.generateId();
     const payload = { ...(msg.payload ?? {}) };
     delete payload.device;
-    const targetDeviceId = !extensionReady && deviceTarget ? deviceTarget.deviceId : null;
+    const targetDeviceId = !extensionReady && liveDevice ? liveDevice.deviceId : null;
+    if (targetDeviceId && msg.type === 'agent:register') {
+      const supplied = typeof payload.agentId === 'string' && payload.agentId.length > 0
+        ? payload.agentId
+        : randomBytes(16).toString('hex');
+      payload.agentId = supplied;
+      const claim = claimAgent(supplied);
+      if (!claim.ok) {
+        throw Object.assign(new Error('AGENT_CAP_REACHED'), claim);
+      }
+      const claims = this.deviceClaims.get(targetDeviceId) ?? new Set<string>();
+      claims.add(supplied);
+      this.deviceClaims.set(targetDeviceId, claims);
+    }
     const fullMsg = stampDevice({
       id,
       type: msg.type,
@@ -303,6 +323,7 @@ export class WebSocketBridge {
       const timer = setTimeout(() => {
         this.pendingRequests.delete(id);
         this.progressListeners.delete(id);
+        this.pendingTargets.delete(id);
         if (this.mode === 'hub') this.messageOrigin.delete(id);
         console.error(`[FSB Bridge ${this.instanceId}] TIMEOUT: ${msg.type} (id=${id}) after ${timeoutMs}ms`);
         reject(new Error(`Request ${id} (${msg.type}) timed out after ${timeoutMs}ms`));
@@ -325,11 +346,9 @@ export class WebSocketBridge {
 
       if (this.mode === 'hub') {
         this.messageOrigin.set(id, 'local');
-        if (targetDeviceId && deviceTarget) {
-          deviceTarget.socket.send(JSON.stringify(fullMsg));
-        } else {
-          this.extensionClient!.send(JSON.stringify(fullMsg));
-        }
+        const targetSocket = targetDeviceId && liveDevice ? liveDevice.socket : this.extensionClient!;
+        this.pendingTargets.set(id, targetSocket);
+        targetSocket.send(JSON.stringify(fullMsg));
       } else if (this.mode === 'relay') {
         // Send to hub for forwarding
         this.hubConnection!.send(JSON.stringify(fullMsg));
@@ -339,7 +358,7 @@ export class WebSocketBridge {
 
   /** Whether this bridge can reach the extension (directly or via relay). */
   get isConnected(): boolean {
-    return this.topology.extensionConnected;
+    return this.topology.extensionConnected || this._soleOpenDevice() !== null;
   }
 
   /** Current operating mode. */
@@ -1296,17 +1315,22 @@ export class WebSocketBridge {
 
     ws.removeAllListeners('message');
     ws.on('message', (data: Buffer | string) => {
-      this._handleDeviceMessage(typeof data === 'string' ? data : data.toString());
+      this._handleDeviceMessage(ws, typeof data === 'string' ? data : data.toString());
     });
     ws.on('close', () => {
       if (this.deviceClients.get(deviceId) === ws) this.deviceClients.delete(deviceId);
+      for (const agentId of this.deviceClaims.get(deviceId) ?? []) releaseAgent(agentId);
+      this.deviceClaims.delete(deviceId);
+      for (const [id, target] of this.pendingTargets) {
+        if (target === ws) this.pendingTargets.delete(id);
+      }
     });
     ws.on('error', () => {
       // Network errors only. Do not log the socket payload.
     });
   }
 
-  private _handleDeviceMessage(raw: string): void {
+  private _handleDeviceMessage(ws: WsWebSocket, raw: string): void {
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -1314,7 +1338,21 @@ export class WebSocketBridge {
       return;
     }
     if (parsed.type !== 'mcp:result' && parsed.type !== 'mcp:error' && parsed.type !== 'mcp:progress') return;
+    if (this.pendingTargets.get(String(parsed.id)) !== ws) return;
     this._settleLocalResponse(parsed as unknown as MCPResponse);
+  }
+
+  private _deviceBindingLive(deviceId: string): boolean {
+    const record = readBridgeAuthState()?.devices?.find((entry) => entry.deviceId === deviceId);
+    if (!record) return false;
+    return !(typeof record.expiresAt === 'number' && Date.now() > record.expiresAt);
+  }
+
+  private _closeExpiredDevice(deviceId: string, ws: WsWebSocket): void {
+    if (this.deviceClients.get(deviceId) === ws) this.deviceClients.delete(deviceId);
+    for (const agentId of this.deviceClaims.get(deviceId) ?? []) releaseAgent(agentId);
+    this.deviceClaims.delete(deviceId);
+    this._closeDeviceUnauthenticated(ws);
   }
 
   private _settleLocalResponse(resp: MCPResponse): void {
@@ -1329,6 +1367,7 @@ export class WebSocketBridge {
     this.pendingRequests.delete(resp.id);
     this.progressListeners.delete(resp.id);
     this.messageOrigin.delete(resp.id);
+    this.pendingTargets.delete(resp.id);
     pending.resolve(resp);
   }
 
