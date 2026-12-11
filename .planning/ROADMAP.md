@@ -22,10 +22,10 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - [x] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release (completed 2026-12-11)
 - [ ] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying (open after integration audit)
 - [x] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory (completed 2026-12-11)
-- [x] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind (completed 2026-12-11)
+- [x] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind (completed 2026-12-11; Phase 9 replaced the replay with look-only playback)
 - [x] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision (completed 2026-12-11)
 - [x] **Phase 8: Wi-Fi pairing** - Pair and drive a phone on the same Wi-Fi with no cable, over a pinned TLS listener (completed 2026-12-11)
-- [ ] **Phase 9: Session playback** - Watch a recorded session on the phone: a still at every agent action with FSB's overlay re-drawn live, in place of the action replay
+- [x] **Phase 9: Session playback** - Watch a recorded session on the phone: a still at every agent action with FSB's overlay re-drawn live, in place of the action replay (completed 2026-12-11)
 
 ## Phase Details
 
@@ -230,6 +230,8 @@ RD-DESIGN stays mapped to Phase 3. Vault surfaces use those tokens. This phase d
   4. The classifier flags at least one fixture the Phase 3 hook was built to accept; on a flag the service unbinds and explains, and if unsure it self-disables.
   5. Datamark on logs, replay, and capability results does not regress Phase 3 marking, and isAccessibilityTool is still absent.
 
+Phase 9 removed the action replay on 2026-12-11. RD-REPLAY, TOOL-D28 and TOOL-D29 now describe look-only playback and two replay tools that are absent on the phone. Criterion 3 holds for the journal and the logs; the approval card no longer exists.
+
 **Plans:** 2/2 plans complete
 
 - [x] 06-01-PLAN.md
@@ -310,13 +312,13 @@ Relay fallback when Wi-Fi fails, automatic discovery after an address change, an
   5. replay_session and get_session_replay are absent on the phone (TOOL_ABSENT), the approve-and-execute replay code is gone, and list_sessions, get_session_detail, and get_logs still work, including for rows written before this phase.
   6. Each Sessions row offers Watch and Delete. Playback cannot tap, type, or send, and the same playback time shows the same frame after a seek or a speed change.
 
-**Plans:** 2/3 plans executed
+**Plans:** 3/3 plans complete
 
 Plans:
 
 - [x] 09-01-PLAN.md — Remove the action replay from the phone and take the two replay tools off the phone surface
 - [x] 09-02-PLAN.md — Capture and store: shared overlay painter, quiet capture frame, screenshot gate, recording store with caps, recorder wired into the service
-- [ ] 09-03-PLAN.md — Storyboard, the look-only player, the Sessions rows, requirements and documents
+- [x] 09-03-PLAN.md — Storyboard, the look-only player, the Sessions rows, requirements and documents
 
 **UI hint**: yes
 **Research:** skip — the approved implementation plan names the files and the tests, and the screenshot rate limit and capability were checked against the Android source and reference on 2026-12-11.
@@ -337,7 +339,7 @@ Screen video, MediaProjection, fetching a recording from the terminal, export to
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
 | 8. Wi-Fi pairing | 3/3 | Complete    | 2026-12-11 |
-| 9. Session playback | 2/3 | In Progress|  |
+| 9. Session playback | 3/3 | Complete   | 2026-12-11 |
 
 Split work, not a second mapping: The separate listener for TS-LAN is proven in Phase 2; that ID closes in Phase 8, when the listener starts in production and the phone dials it. TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 
@@ -360,4 +362,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
 | 8. Wi-Fi pairing | 3/3 | Complete | 2026-12-11 |
-| 9. Session playback | 0/3 | Planned | - |
+| 9. Session playback | 3/3 | Complete | 2026-12-11 |

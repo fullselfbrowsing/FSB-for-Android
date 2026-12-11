@@ -57,7 +57,7 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TS-KILL**: A volume chord and a notification action each unbind the service and revoke the session token.
 - [x] **TS-CONSENT**: The consent screen names what will run, the task, allowed packages, and duration. The remote phase names the remote agent on the same screen.
 - [x] **TS-DATAMARK**: Tree-derived strings in tool results are marked untrusted content, not bare prose.
-- [x] **TS-NORETAIN**: Recorder, logs, and later replay do not retain messaging-app message bodies.
+- [x] **TS-NORETAIN**: The recorder's logs, the session journal, and anything that leaves the phone do not retain messaging-app message bodies. Stills of chat apps the agent drives stay in app-private storage under RD-PLAYBACK-GUARD and never leave the phone.
 - [x] **TS-PING**: The phone sends mcp:ping every 25 seconds and reconnects with backoff from 2 seconds to 30 seconds. Reconnect does not replay the last gesture.
 - [x] **TS-REPO**: All code stays in this repository. vendor/fsb has no .git, no upstream remote, and no publish workflow. A check fails if a plan would push or open a PR against fullselfbrowsing/FSB.
 - [x] **TS-NOT-TOOL**: The manifest and service XML do not declare isAccessibilityTool. CI fails if that string appears.
@@ -82,7 +82,7 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **RD-TRIGGERS**: trigger, stop_trigger, get_trigger_status, and list_triggers run live-observe on the accessibility stream. refresh-poll is not implemented.
 - [x] **RD-MEMORY**: search_memory, get_memory_stats, and get_site_guide are keyed by package. The store is 500 entries, 8 MB, keyword plus recency. Guides exist for a dozen apps chosen in planning.
 - [x] **RD-CATALOG**: search_capabilities and invoke_capability use the existing descriptor shape, backed by intents, deep links, app shortcuts, and RemoteInput. EXECUTE_APP_FUNCTIONS is not requested.
-- [x] **RD-REPLAY**: Session read tools and a signed fsb-lattice-replay/v1 replay exist. Replay starts only after one on-phone approval card. Messaging text is not stored.
+- [x] **RD-REPLAY**: Session read tools exist, and a recorded session can be watched look-only on the phone (RD-PLAYBACK). Nothing re-executes a recorded action. Messaging text is not stored in the journal or the logs.
 - [x] **RD-CLASSIFIER**: An injection classifier can flag a fixture screen, unbind the service, and explain. Unsure means self-disable. The model does not decide that a screen is safe.
 - [x] **RD-DATAMARK**: Logs, replay, and capability echoes use the same untrusted-content marking as live tree tools.
 - [x] **RD-RELEASE**: A signed release APK is produced for GitHub Releases. If a verified-developer account cannot be created in this run, that gap is logged and the signed APK still exists.
@@ -90,11 +90,11 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **RD-LIMITED**: The limited-distribution tester path is documented from the official FAQ read at planning time. The device cap is not hardcoded as 20.
 - [x] **RD-PILOT-NOTE**: Docs name the Play Protect pilot markets and the separate developer-verification countries, and state that ADB installs are not subject to developer verification.
 - [x] **RD-PLAY-DECISION**: A decision record says the autonomous agent stays off Play and the scripted SKU is not started. No scripted-SKU code exists.
-- [ ] **RD-PLAYBACK**: The Sessions tab plays a recorded session look-only: a still at every agent action, with FSB's overlay drawn again by the player. Playback cannot tap, type, or send. The same playback time shows the same frame after a seek or a speed change.
-- [ ] **RD-PLAYBACK-NOPROMPT**: Recording a session shows no permission prompt. Stills come from the accessibility screenshot capability the service already declares. MediaProjection is not used and the forbidden scan fails on any reference to it.
+- [x] **RD-PLAYBACK**: The Sessions tab plays a recorded session look-only: a still at every agent action, with FSB's overlay drawn again by the player. Playback cannot tap, type, or send. The same playback time shows the same frame after a seek or a speed change.
+- [x] **RD-PLAYBACK-NOPROMPT**: Recording a session shows no permission prompt. Stills come from the accessibility screenshot capability the service already declares. MediaProjection is not used and the forbidden scan fails on any reference to it.
 - [ ] **RD-PLAYBACK-FPS**: The overlay animation in playback renders at 30 fps or better: the 90th-percentile frame time is under 33 ms. If no device or emulator is available the gap is logged and the figure is reported as unmeasured.
-- [ ] **RD-PLAYBACK-GUARD**: A still is replaced by a named slate whenever a screenshot would be refused for privacy. Recordings stay in app-private storage and only metadata crosses the bridge. Recording never causes a refused agent capture_screenshot.
-- [ ] **RD-PLAYBACK-CAPS**: A recording stops taking stills at 16 MiB or 200 actions. All recordings together stay under 256 MiB, 30 sessions, and 30 days, oldest evicted first. A row can be deleted from the Sessions tab.
+- [x] **RD-PLAYBACK-GUARD**: A still is replaced by a named slate whenever a screenshot would be refused for privacy. Recordings stay in app-private storage and only metadata crosses the bridge. Recording never causes a refused agent capture_screenshot.
+- [x] **RD-PLAYBACK-CAPS**: A recording stops taking stills at 16 MiB or 200 actions. All recordings together stay under 256 MiB, 30 sessions, and 30 days, oldest evicted first. A row can be deleted from the Sessions tab.
 ### Direct tools
 
 - [x] **TOOL-D01**: click uses ACTION_CLICK, then a tap at the bounds centre if that action fails.
@@ -124,8 +124,8 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TOOL-D25**: fail_task closes the recorder session.
 - [x] **TOOL-D26**: list_sessions reads the Kotlin recorder.
 - [x] **TOOL-D27**: get_session_detail reads one recorded session.
-- [x] **TOOL-D28**: get_session_replay returns the replay manifest.
-- [x] **TOOL-D29**: replay_session runs only after one on-phone approval card.
+- [x] **TOOL-D28**: get_session_replay is absent on the phone: it is not listed, and a call is answered with TOOL_ABSENT.
+- [x] **TOOL-D29**: replay_session is absent on the phone: it is not listed, and a call is answered with TOOL_ABSENT. Nothing on the phone re-executes a recorded action.
 - [x] **TOOL-D30**: get_logs returns logs without messaging-app message bodies.
 - [x] **TOOL-D31**: search_memory searches package-keyed memory.
 - [x] **TOOL-D32**: get_memory_stats returns the memory store stats.
@@ -244,7 +244,7 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TS-KILL | Phase 3 | Complete |
 | TS-CONSENT | Phase 3 | Complete |
 | TS-DATAMARK | Phase 3 | Complete |
-| TS-NORETAIN | Phase 3 | Complete |
+| TS-NORETAIN | Phase 3 | Complete, rewritten in Phase 9 |
 | TS-PING | Phase 3 | Complete |
 | TS-REPO | Phase 2 | Complete |
 | TS-NOT-TOOL | Phase 3 | Complete |
@@ -267,7 +267,7 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | RD-TRIGGERS | Phase 5 | Complete |
 | RD-MEMORY | Phase 5 | Complete |
 | RD-CATALOG | Phase 6 | Complete |
-| RD-REPLAY | Phase 6 | Complete |
+| RD-REPLAY | Phase 6 | Complete, rewritten in Phase 9 |
 | RD-CLASSIFIER | Phase 6 | Complete |
 | RD-DATAMARK | Phase 6 | Complete |
 | RD-RELEASE | Phase 7 | Complete |
@@ -275,11 +275,11 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | RD-LIMITED | Phase 7 | Complete |
 | RD-PILOT-NOTE | Phase 7 | Complete |
 | RD-PLAY-DECISION | Phase 7 | Complete |
-| RD-PLAYBACK | Phase 9 | Pending |
-| RD-PLAYBACK-NOPROMPT | Phase 9 | Pending |
-| RD-PLAYBACK-FPS | Phase 9 | Pending |
-| RD-PLAYBACK-GUARD | Phase 9 | Pending |
-| RD-PLAYBACK-CAPS | Phase 9 | Pending |
+| RD-PLAYBACK | Phase 9 | Complete |
+| RD-PLAYBACK-NOPROMPT | Phase 9 | Complete |
+| RD-PLAYBACK-FPS | Phase 9 | Unmeasured: no device or emulator, logged in android/DEVICE-GAP.md on 2026-12-11 |
+| RD-PLAYBACK-GUARD | Phase 9 | Complete |
+| RD-PLAYBACK-CAPS | Phase 9 | Complete |
 | TOOL-D01 | Phase 3 | Complete |
 | TOOL-D02 | Phase 3 | Complete |
 | TOOL-D03 | Phase 3 | Complete |
@@ -307,8 +307,8 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-D25 | Phase 3 | Complete |
 | TOOL-D26 | Phase 6 | Complete |
 | TOOL-D27 | Phase 6 | Complete |
-| TOOL-D28 | Phase 6 | Complete |
-| TOOL-D29 | Phase 6 | Complete |
+| TOOL-D28 | Phase 6 | Complete, rewritten in Phase 9 |
+| TOOL-D29 | Phase 6 | Complete, rewritten in Phase 9 |
 | TOOL-D30 | Phase 6 | Complete |
 | TOOL-D31 | Phase 5 | Complete |
 | TOOL-D32 | Phase 5 | Complete |
@@ -360,4 +360,4 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 
 ---
 *Requirements defined: 2026-12-01*
-*Last updated: 2026-12-01 after roadmap creation*
+*Last updated: 2026-12-11 after Phase 9 replaced the action replay with look-only playback*
