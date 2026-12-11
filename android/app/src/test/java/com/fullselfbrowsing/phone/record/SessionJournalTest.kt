@@ -78,6 +78,67 @@ class SessionJournalTest {
         assertFalse(detail.containsKey("signature"))
     }
 
+    @Test fun theSessionIdIsKnownBeforeTheFirstStepAndIsTheSavedRowsId() {
+        val journal = SessionJournal(File(tmp.root, "sessions"))
+        val id = journal.session()
+        assertTrue(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}").matches(id))
+        assertEquals(id, journal.session())
+        val step = journal.record("com.android.settings", "click", Effect.Ordinary, null)
+        assertEquals(SessionStep("com.android.settings", "tap", "Tapped control"), step)
+        assertNull(journal.record("not a package", "click", Effect.Ordinary, null))
+        assertNull(journal.finish("not-ready"))
+        assertEquals(id, journal.session())
+        assertEquals(id, journal.finish("completed"))
+        assertEquals(setOf(id), journal.ids())
+        assertNotEquals(id, journal.session())
+    }
+
+    @Test fun aSessionThatLeftNoRowStillRetiresItsId() {
+        val journal = SessionJournal(File(tmp.root, "sessions"))
+        val first = journal.session()
+        assertNull(journal.finish("failed"))
+        val second = journal.session()
+        assertNotEquals(first, second)
+        assertTrue(journal.ids().isEmpty())
+    }
+
+    @Test fun aFullJournalStillDescribesTheStepForTheRecording() {
+        val journal = SessionJournal(File(tmp.root, "sessions"))
+        repeat(45) { assertNotNull(journal.record("com.android.settings", "click", Effect.Ordinary, null)) }
+        val id = journal.finish("completed")!!
+        assertEquals(40, journal.list(1).single()["actionCount"])
+        assertTrue(journal.logs(id, 100)!!.last()["text"].toString().contains("More actions followed"))
+    }
+
+    @Test fun deleteRemovesOneRowAndSurvivesAReload() {
+        val file = File(tmp.root, "sessions")
+        val journal = SessionJournal(file)
+        journal.record("com.android.settings", "click", Effect.Ordinary, null)
+        val first = journal.finish("completed")!!
+        journal.record("com.android.settings", "back", Effect.Ordinary, null)
+        val second = journal.finish("partial")!!
+        assertTrue(journal.delete(first))
+        assertFalse(journal.delete(first))
+        assertEquals(setOf(second), SessionJournal(file).ids())
+    }
+
+    @Test fun readToolsReportWhetherASessionCanBeWatchedAndNeverItsContent() {
+        val journal = SessionJournal(File(tmp.root, "sessions"))
+        journal.record("com.android.settings", "click", Effect.Ordinary, null)
+        val id = journal.finish("completed")!!
+        val tools = RecordingTools(journal, com.fullselfbrowsing.phone.safety.ConfirmationGate(), { false }) {
+            RecordingStats(it == id, 3, 4_096).wire()
+        }
+        val listed = tools.handle("""{"id":"1","type":"mcp:list-sessions","payload":{}}""")!!
+        val row = (listed.payload["sessions"] as List<*>).single() as Map<*, *>
+        assertEquals(mapOf("available" to true, "stills" to 3, "bytes" to 4_096L), row["recording"])
+        val detail = tools.handle("""{"id":"2","type":"mcp:get-session","payload":{"sessionId":"$id"}}""")!!
+        val session = detail.payload["session"] as Map<*, *>
+        assertEquals(mapOf("available" to true, "stills" to 3, "bytes" to 4_096L), session["recording"])
+        assertNull(tools.handle("""{"id":"3","type":"mcp:replay-session","payload":{"sessionId":"$id"}}"""))
+        assertNull(tools.handle("""{"id":"4","type":"mcp:get-session-replay","payload":{"sessionId":"$id"}}"""))
+    }
+
     @Test fun anUnreadableFileIsAnEmptyJournal() {
         val file = File(tmp.root, "sessions")
         file.writeText("not json")

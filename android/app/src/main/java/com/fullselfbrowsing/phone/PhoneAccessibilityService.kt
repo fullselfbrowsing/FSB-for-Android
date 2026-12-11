@@ -42,8 +42,14 @@ import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.project.WindowMapper
 import com.fullselfbrowsing.phone.record.PackageGuides
 import com.fullselfbrowsing.phone.record.PackageMemory
+import com.fullselfbrowsing.phone.record.Box
+import com.fullselfbrowsing.phone.record.DisplayInfo
+import com.fullselfbrowsing.phone.record.RecordingStore
+import com.fullselfbrowsing.phone.record.RecordingTimeline
 import com.fullselfbrowsing.phone.record.RecordingTools
+import com.fullselfbrowsing.phone.record.SessionRecording
 import com.fullselfbrowsing.phone.record.SessionRecorder
+import com.fullselfbrowsing.phone.record.StillWorker
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
 import com.fullselfbrowsing.phone.safety.ConfirmationGate
@@ -86,8 +92,29 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val liveTree = LiveTree(this, refs)
     private val projector = Projector(refs, secrets)
     private val recorder by lazy { SessionRecorder(secrets, File(filesDir, "phone-sessions.json")) }
+    private val recordings by lazy { RecordingStore(File(filesDir, "recordings")) }
     private val recording by lazy {
-        RecordingTools(checkNotNull(recorder.journal), supervisor.gate, ::recordingBlocked)
+        RecordingTools(checkNotNull(recorder.journal), supervisor.gate, ::recordingBlocked) { recordings.stats(it).wire() }
+    }
+    private val stillThread = HandlerThread("fsb-session-stills")
+    /** Keeps a still of the screen at each agent action, for look-only playback on this phone. */
+    private val stills: SessionRecording by lazy {
+        stillThread.start()
+        val handler = Handler(stillThread.looper)
+        SessionRecording(
+            store = recordings,
+            capture = { taken -> ScreenshotGrab.still(this, { request -> mainExecutor.execute { badge.quietly(request) } }, taken) },
+            refusal = ::stillRefusal,
+            display = { resources.displayMetrics.let { DisplayInfo(it.widthPixels, it.heightPixels, it.density) } },
+            worker = object : StillWorker {
+                override fun post(delayMs: Long, task: () -> Unit): () -> Unit {
+                    val posted = Runnable(task)
+                    handler.postDelayed(posted, delayMs)
+                    return { handler.removeCallbacks(posted) }
+                }
+            },
+            now = SystemClock::elapsedRealtime,
+        )
     }
     private val memory by lazy { PackageMemory(File(filesDir, "package-memory.tsv")) }
     private val triggers = LiveTriggers(refs, secrets)
@@ -244,7 +271,14 @@ class PhoneAccessibilityService : AccessibilityService() {
             supervisor.selfDisabled || deviceUiVisible()
         }
         perception.screenGuard = { fixture -> screenRefusal(fixture.nodes) }
-        platformSink.feedback = badge::target
+        platformSink.feedback = { bounds, x, y, tapped ->
+            badge.target(bounds, x, y, tapped)
+            stills.mark(bounds?.let { Box(it.left, it.top, it.right, it.bottom) }, x, y, tapped)
+        }
+        recorder.onClosed = { saved, status ->
+            stills.finish(status, keep = saved != null) { recorder.journal?.ids().orEmpty() }
+        }
+        stills.sweep { recorder.journal?.ids().orEmpty() }
         platformSink.boundsOf = { ref -> liveTree.bounds(ref) }
         perception.captureSink = {
             if (deviceUiVisible() || vault.containsFilledSecrets) null else {
@@ -391,6 +425,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            // The status pill's own clock ticks every second and is not a change to the screen being driven.
+            if (event.packageName?.toString() != packageName) stills.screenChanged()
             if (!::observationHandler.isInitialized || !canObserveScreen()) return
             if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
                 event.packageName?.toString()?.let { changedPackages.add(it, bridge.connectionGeneration) }
@@ -422,7 +458,10 @@ class PhoneAccessibilityService : AccessibilityService() {
         observationThread.quitSafely()
         bridge.shutDown()
         vault.disconnect()
+        // Halting first makes the last recording write at once, so it is done before the thread stops.
+        if (stillThread.isAlive) stills.halt()
         recorder.close("partial_task")
+        if (stillThread.isAlive) stillThread.quitSafely()
         capabilities.disconnect()
         mediaSession?.release()
         mediaSession = null
@@ -496,12 +535,19 @@ class PhoneAccessibilityService : AccessibilityService() {
         val ref = EnvelopeCodec.field(raw, "ref")
         val pkg = liveTree.packageOf(ref) ?: foregroundInfo().packageName
         val label = liveTree.mask(ref)?.let { listOf(it.text, it.hint, it.contentDescription).joinToString(" ") }
+        val journal = recorder.journal?.takeIf { PhoneAppearance.read(this).recording }
+        val session = journal?.session()
+        // An approved action runs under this app's approval card. Its picture was taken when it was first asked for.
+        if (session != null) stills.beforeAction(session, picture = approvedAction == null)
         val result = executor.execute(raw, onDispatched = { dispatched ->
             if (dispatched.success && !supervisor.selfDisabled) {
                 memory.observed(pkg, dispatched.tool)
                 val launchPackage = EnvelopeCodec.field(raw, "url")?.takeIf { it.startsWith("app://") }
                     ?.removePrefix("app://")?.substringBefore('/')
-                if (PhoneAppearance.read(this).recording) recorder.journal?.record(pkg, dispatched.tool, EffectClassifier.classify(label, dispatched.tool), launchPackage)
+                if (journal != null && session != null) {
+                    journal.record(pkg, dispatched.tool, EffectClassifier.classify(label, dispatched.tool), launchPackage)
+                        ?.let { stills.afterAction(session, dispatched.tool, it.summary, it.packageName) }
+                }
             }
         }) { operation ->
             bridge.withSession(generation) {
@@ -517,7 +563,35 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     internal fun recordManualStep(pkg: String, tool: String) {
-        if (PhoneAppearance.read(this).recording) recorder.journal?.record(pkg, tool, Effect.Unsure, null)
+        val journal = recorder.journal?.takeIf { PhoneAppearance.read(this).recording } ?: return
+        val session = journal.session()
+        journal.record(pkg, tool, Effect.Unsure, null)?.let { stills.afterAction(session, tool, it.summary, it.packageName) }
+    }
+
+    /**
+     * Why the screen must not be kept as a still right now, or null when it may be. These are the
+     * conditions under which the agent's own screenshot is refused. This only answers: it never stops
+     * the agent, so a recording cannot trip the injection guard by itself.
+     */
+    private fun stillRefusal(): String? {
+        if (locked()) return RecordingTimeline.LOCKED
+        if (pauseLatch.paused) return RecordingTimeline.PAUSED
+        val pkg = foregroundInfo().packageName
+        return when {
+            NoGoList.refuses(pkg) -> RecordingTimeline.BLOCKED_APP
+            pkg == packageName || gateVisible || deviceUiVisible() || capabilities.busy || approvedAction != null ||
+                ConfirmationActivity.isShowing() -> RecordingTimeline.FSB
+            vault.containsFilledSecrets || liveTree.hasSecret() -> RecordingTimeline.SECRET
+            else -> null
+        }
+    }
+
+    internal fun recordingStats(id: String) = recordings.stats(id)
+
+    /** Removes a session's row and its recording from this phone. */
+    internal fun deleteSession(id: String) {
+        recorder.journal?.delete(id)
+        recordings.delete(id)
     }
 
     private fun recordingBlocked(): Boolean =
@@ -690,6 +764,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         mainExecutor.execute { if (::notifier.isInitialized) notifier.showStopped(reason) }
         supervisor.selfDisabled = true
         gestureSink.cancelInFlight()
+        // Before the socket closes, so the session it ends is written without waiting for another picture.
+        stills.halt()
         bridge.shutDown()
         vault.disconnect()
         capabilities.disconnect()

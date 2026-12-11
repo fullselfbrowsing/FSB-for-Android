@@ -33,32 +33,57 @@ internal class SessionJournal(
 ) {
     private var records = read()
     private val active = ArrayList<SessionStep>()
+    private var openId: String? = null
 
+    /** The id of the session in progress. The journal row and the recording directory share it. */
     @Synchronized
-    fun record(pkg: String, tool: String, effect: Effect, launchPackage: String?) {
-        if (!PackageMemory.packagePattern.matches(pkg) || active.size >= MAX_STEPS) return
-        if (active.size == MAX_STEPS - 1) {
-            active.add(SessionStep(pkg, "manual", "More actions followed"))
-            return
-        }
-        active.add(describe(pkg, tool, effect, launchPackage))
+    fun session(): String = openId ?: UUID.randomUUID().toString().also { openId = it }
+
+    /** Returns the sanitized step, also when the journal is full and no longer lists it. */
+    @Synchronized
+    fun record(pkg: String, tool: String, effect: Effect, launchPackage: String?): SessionStep? {
+        if (!PackageMemory.packagePattern.matches(pkg)) return null
+        val step = describe(pkg, tool, effect, launchPackage)
+        if (active.size == MAX_STEPS - 1) active.add(SessionStep(pkg, "manual", "More actions followed"))
+        else if (active.size < MAX_STEPS) active.add(step)
+        return step
     }
 
+    /**
+     * Ends the session and returns the id of the row it saved, or null when nothing was saved. Any end
+     * retires the id, so a recording made under it can never be confused with the next session's.
+     */
     @Synchronized
-    fun finish(status: String) {
-        if (active.isEmpty() || status !in setOf("completed", "partial", "failed")) return
+    fun finish(status: String): String? {
+        if (status !in setOf("completed", "partial", "failed")) return null
+        val id = session()
+        openId = null
+        if (active.isEmpty()) return null
         val manifest = JSONObject()
             .put("kind", KIND)
             .put("version", 1)
             .put("provenance", "capture")
-            .put("sessionId", UUID.randomUUID().toString())
+            .put("sessionId", id)
             .put("recordedAt", now())
             .put("source", JSONObject().put("mode", "mcp-agent").put("device", "android"))
             .put("outcome", JSONObject().put("status", status))
             .put("steps", JSONArray(active.map { it.document() }))
         val next = (records + JSONObject().put("manifest", manifest)).takeLast(MAX_SESSIONS)
-        if (persist(next)) records = next
+        val saved = persist(next)
+        if (saved) records = next
         active.clear()
+        return id.takeIf { saved }
+    }
+
+    @Synchronized
+    fun ids(): Set<String> = records.mapNotNull { it.optJSONObject("manifest")?.optString("sessionId") }.toSet()
+
+    @Synchronized
+    fun delete(id: String): Boolean {
+        val next = records.filter { it.optJSONObject("manifest")?.optString("sessionId") != id }
+        if (next.size == records.size || !persist(next)) return false
+        records = next
+        return true
     }
 
     @Synchronized
