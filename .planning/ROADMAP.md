@@ -339,7 +339,7 @@ Screen video, MediaProjection, fetching a recording from the terminal, export to
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
 | 8. Wi-Fi pairing | 3/3 | Complete    | 2026-12-11 |
-| 9. Session playback | 3/3 | Complete   | 2026-12-11 |
+| 9. Session playback | 3/3 | Complete    | 2026-12-11 |
 
 Split work, not a second mapping: The separate listener for TS-LAN is proven in Phase 2; that ID closes in Phase 8, when the listener starts in production and the phone dials it. TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 

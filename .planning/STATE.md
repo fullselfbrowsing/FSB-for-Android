@@ -4,9 +4,9 @@ milestone: v1.0
 milestone_name: Whole architecture
 current_phase: 9
 current_phase_name: Session playback
-status: verifying
-stopped_at: Phase 8 complete; v1.0 audit gaps remain open
-last_updated: "2026-12-11T17:47:48.061Z"
+status: executing
+stopped_at: Phase 9 complete; v1.0 audit gaps remain open
+last_updated: 2026-12-11T17:57:15.613Z
 last_activity: 2026-12-11
 progress:
   total_phases: 9
@@ -23,13 +23,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A coding agent completes a real cross-app task on the user's own Android phone over the existing FSB MCP contract, with the accessibility tree as the snapshot and the agent's round trip as the slow part.
-**Current focus:** Phase 9 — Session playback
+**Current focus:** Open v1.0 audit gaps (see .planning/v1.0-MILESTONE-AUDIT.md)
 
 ## Current Position
 
-Phase: 9 (Session playback) — EXECUTING
+Phase: 9 (Session playback) — COMPLETE
 Plan: 3 of 3
-Status: Phase complete — ready for verification
+Status: All nine phases are complete. The milestone stays open on the audit gaps.
 Last activity: 2026-12-11
 Progress: [██████████] 100%
 
@@ -41,7 +41,7 @@ Progress: [██████████] 100%
 
 **Velocity:**
 
-- Total plans completed: 30
+- Total plans completed: 33
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -58,6 +58,7 @@ Progress: [██████████] 100%
 | 6 | 2 | - | - |
 | 7 | 2 | - | - |
 | 8 | 3 | - | - |
+| 9 | 3 | - | - |
 
 **Recent Trend:**
 
@@ -85,6 +86,7 @@ Progress: [██████████] 100%
 - Phase 8 decisions (2026-12-11): the Wi-Fi listener is on port 7227, because 7226 is the server's own HTTP and native host port. The certificate comes from an encoder in the vendored server, with no new dependency. When the computer's address changes the phone asks for a fresh code; there is no discovery.
 - Phase 9 added: Session playback. Replaces the Phase 6 action replay with look-only playback on the phone: a still at every agent action from the accessibility screenshot capability, and FSB's overlay drawn again by the player at the display's frame rate.
 - Phase 9 decisions (2026-12-11): the owner rejected screen video because MediaProjection needs a consent tap per session, and set two conditions for keeping the feature: no permission prompt when recording, and overlay animation at 30 fps or better. Recordings stay on the phone; chat apps are recorded; playback is on the phone only.
+- Phase 9 outcome (2026-12-11): no prompt holds by construction. The 30 fps condition is designed for and unmeasured, because no device was available; RD-PLAYBACK-FPS stays open until `adb shell dumpsys gfxinfo` is read during playback on a phone. The review excluded recordings from backup and phone-to-phone transfer.
 
 ### Pending Todos
 
@@ -96,7 +98,11 @@ The v1.0 audit's open items are provider-backed task execution and FCM wiring. P
 
 Phone state and a browser FSB install share ~/.fsb/bridge-auth.json, and an installed browser FSB server reads the file as invalid once the phone server has written to it. Present since Phase 2, found in Phase 8. The phone state needs its own file.
 
-The signed release candidate in .context/release/ predates Phase 8 and needs a rebuild to carry Wi-Fi pairing.
+The signed release candidate in .context/release/ predates Phases 8 and 9 and needs a rebuild to carry Wi-Fi pairing and session playback.
+
+RD-PLAYBACK-FPS is unmeasured: session playback's overlay frame rate, the owner's condition for keeping the feature, needs a phone. The six manual checks are in .planning/phases/09-session-playback/09-VALIDATION.md and android/DEVICE-GAP.md.
+
+The pairing binding is a plain file in app storage, and on some Android 12 and later phones a phone-to-phone transfer can copy it to a new phone. Present since Phase 3, found in the Phase 9 review. Excluding it in data_extraction_rules.xml is one line and is the owner's decision.
 
 ## Deferred Items
 
@@ -107,5 +113,5 @@ The signed release candidate in .context/release/ predates Phase 8 and needs a r
 ## Session Continuity
 
 Last session: 2026-12-11T13:26:51.208Z
-Stopped at: Phase 8 complete; v1.0 audit gaps remain open
+Stopped at: Phase 9 complete; v1.0 audit gaps remain open
 Resume file: None
