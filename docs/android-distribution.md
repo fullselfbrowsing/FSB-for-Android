@@ -52,7 +52,15 @@ When the phone does not connect:
 - Only one server process holds port 7227. A second agent session started in phone mode waits and takes over the listener when the first exits. The phone is attached to the process that holds the port.
 - Deleting `~/.fsb/lan-identity.json` makes the server create a new certificate. Every phone paired over Wi-Fi must then pair again.
 
-Port 7227 is separate from the two ports a browser FSB install uses on the same computer, 7225 and 7226. Wi-Fi pairing works while that install is running.
+Port 7227 is separate from the two ports a browser FSB install uses on the same computer, 7225 and 7226, so the phone's listener does not compete with that install for a port.
+
+The two installs still share one state file, `~/.fsb/bridge-auth.json`. The phone server adds pairing tokens and phone bindings to it. A browser FSB server that does not know those fields rejects the whole file, which can drop the browser extension's pairing, and when it rewrites the file the phone's binding is lost. This applies to the cable path as well. Until the phone state has its own file, give the phone server its own home directory when a browser FSB install runs under the same account:
+
+```sh
+HOME=/absolute/path/to/fsb-phone-home node vendor/fsb/mcp/build/index.js pair --phone
+```
+
+Set the same `HOME` in the MCP client's entry for the `--phone` server. Both commands must use the same directory, because the pairing code and the certificate are read from it.
 
 As of 2026-12-11 this path is covered by automated tests and by `node --import tsx scripts/check-lan-interop.mjs`, which runs the phone's own client against the real listener on one computer. It has not been run on a phone. See `android/DEVICE-GAP.md`.
 
