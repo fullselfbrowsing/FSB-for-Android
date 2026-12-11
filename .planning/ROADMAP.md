@@ -19,7 +19,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 
 - [x] **Phase 1: Measurement spike** - Measure tokens, fidelity, latency, and ref stability; the spike is not the product (completed 2026-12-02)
 - [ ] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only (open after integration audit)
-- [x] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release (completed 2026-12-02)
+- [x] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release (completed 2026-12-11)
 - [ ] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying (open after integration audit)
 - [x] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory (completed 2026-12-11)
 - [x] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind (completed 2026-12-11)
@@ -97,7 +97,7 @@ The server half of TS-QR and TS-NEARBY is proven here: a terminal QR a fake sock
   4. install --phone uses ADB and an explicit serial, prints a single-use QR that expires in 60 seconds, does not log the payload, and does not claim ADB skips Restricted Settings; product accent is #ff6b35 and overlay accent is #ff8c00, and they are not swapped.
   5. JVM tests for grammar, hash, envelope, tool classification, and the safety rules pass without a device; the cross-app demo runs if an emulator can run it, otherwise the gap is logged; run_task, stop_task, and get_task_status are not advertised and not faked.
 
-**Plans:** 9/9 plans complete
+**Plans:** 10/10 plans complete
 
 Plans:
 **Wave 1**
@@ -135,6 +135,10 @@ Plans:
 **Wave 9** *(blocked on Wave 8 completion)*
 
 - [x] 03-09-PLAN.md — install --phone and the cross-app gap log
+
+**Wave 10**
+
+- [x] 03-10-PLAN.md — Device-only routing, native confirmation, and Android read and window corrections
 
 **UI hint**: yes
 **Research:** targeted only — the confirmation control the frozen executor cannot reach, and the API 30-32 path when ACTION_SET_TEXT fails. Do not re-research whether the rails exist.
@@ -263,7 +267,7 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
 |-------|------:|--------|
 | 1. Measurement spike | 1/1 | Complete | 2026-12-02 |
 | 2. Hub seam | 3/3 | Audit gaps | - |
-| 3. Nearby phone | 10/10 | Complete | 2026-12-02 |
+| 3. Nearby phone | 10/10 | Complete | 2026-12-11 |
 | 4. Remote phone | 7/7 | Audit gaps | - |
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |

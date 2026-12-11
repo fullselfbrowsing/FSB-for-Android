@@ -41,7 +41,7 @@ Progress: [███████░░░] 71%
 
 **Velocity:**
 
-- Total plans completed: 24
+- Total plans completed: 27
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -52,11 +52,11 @@ Progress: [███████░░░] 71%
 | — | — | — | — |
 | 1 | 1 | - | - |
 | 2 | 3 | - | - |
-| 3 | 9 | - | - |
-| 4 | 6 | - | - |
+| 3 | 10 | - | - |
+| 4 | 7 | - | - |
 | 5 | 2 | - | - |
 | 6 | 2 | - | - |
-| 7 | 1 | - | - |
+| 7 | 2 | - | - |
 
 **Recent Trend:**
 
