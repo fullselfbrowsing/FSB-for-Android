@@ -58,6 +58,17 @@ class AdaptedToolsTest {
     }
 
     @Test
+    fun switchingRequiresAResolvedWindowId() {
+        val harness = harness()
+        val missing = harness.executor.execute(frame("switch_tab", """{"tabId":222}"""))
+        assertEquals("tab_unavailable", missing.errorCode)
+        assertEquals(0, harness.sink.launches)
+        val switched = harness.executor.execute(frame("switch_tab", """{"tabId":19}"""))
+        assertTrue(switched.success)
+        assertEquals("com.example.mail", harness.sink.launchedPackage)
+    }
+
+    @Test
     fun navigateRefusesKidsAndCloseTabGoesHome() {
         val harness = harness()
         for (url in listOf(
@@ -107,6 +118,7 @@ class AdaptedToolsTest {
             sdk = 33,
             tree = { "tree" },
             catalog = catalog,
+            windowPackage = { id -> if (id == 19) "com.example.mail" else null },
         )
         return AdaptedHarness(sink, refs, badge, supervisor, executor)
     }
@@ -124,6 +136,7 @@ class AdaptedSink : GestureSink {
     var strokes = 0
     var continued = 0
     var launches = 0
+    var launchedPackage = ""
     var homes = 0
     var keyTaps = 0
     var lastX = 0
@@ -168,6 +181,7 @@ class AdaptedSink : GestureSink {
     }
 
     override fun launch(packageName: String) {
+        launchedPackage = packageName
         launches += 1
     }
 

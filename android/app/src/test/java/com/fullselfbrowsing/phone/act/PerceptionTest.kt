@@ -1,6 +1,8 @@
 package com.fullselfbrowsing.phone.act
 
 import com.fullselfbrowsing.phone.project.Fixture
+import com.fullselfbrowsing.phone.project.Projector
+import com.fullselfbrowsing.phone.project.RefTable
 import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import org.junit.Assert.assertEquals
@@ -20,9 +22,13 @@ class PerceptionTest {
         assertFalse(read.text.contains("482913"))
         assertNull(read.image)
         val text = perception.handle(frame("mcp:execute-action", "getText", """{"ref":"e1"}"""))
+        assertTrue(text.success)
+        assertEquals("<<untrusted-content>>••••<</untrusted-content>>", text.text)
         assertFalse(text.text.contains("482913"))
         assertFalse(text.text.contains("s3cret-views"))
-        val attribute = perception.handle(frame("mcp:execute-action", "getAttribute", """{"ref":"e1"}"""))
+        val attribute = perception.handle(frame("mcp:execute-action", "getAttribute", """{"ref":"e1","attribute":"id"}"""))
+        assertTrue(attribute.success)
+        assertEquals("<<untrusted-content>>secret<</untrusted-content>>", attribute.text)
         assertFalse(attribute.text.contains("s3cret-views"))
         val dom = perception.handle("""{"id":"1","type":"mcp:get-dom","payload":{"options":{"maxElements":10}}}""")
         assertTrue(dom.elementCount <= 10)
@@ -99,8 +105,11 @@ class PerceptionTest {
             packageName = "com.example.views",
         )
         val otp = secret.copy(text = "482913", password = false, resourceId = "otp")
+        val refs = RefTable()
         return Perception(
             supervisor = SafetySupervisor(),
+            projector = Projector(refs),
+            refs = refs,
             fixture = Fixture(
                 nodes = listOf(secret, otp) + List(12) {
                     UiNode(windowId = 1, className = "android.widget.Button", resourceId = "b$it", text = "Button $it", packageName = "com.example.views")
@@ -108,6 +117,7 @@ class PerceptionTest {
                 packageName = "com.example.views",
                 appLabel = "Views",
                 activity = ".Main",
+                windowId = 1,
             ),
         )
     }

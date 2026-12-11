@@ -1,3 +1,4 @@
+import './bridge-test-home.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -187,9 +188,9 @@ describe('pair qr', { concurrency: false }, () => {
     rotateBridgeSessionSecret();
     bindAllowedExtensionOrigin(CHROME_ORIGIN);
     const before = readBridgeAuthState();
-    const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts', 'pair', '--phone'], {
+    const preload = new URL('./bridge-test-home.ts', import.meta.url).href;
+    const child = spawn(process.execPath, ['--import', 'tsx', '--import', preload, 'src/index.ts', 'pair', '--phone'], {
       cwd: dirname(dirname(fileURLToPath(import.meta.url))),
-      env: { ...process.env, HOME: process.env.HOME },
     });
     let stdout = '';
     let stderr = '';

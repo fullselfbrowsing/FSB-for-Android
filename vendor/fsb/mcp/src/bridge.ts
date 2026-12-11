@@ -113,6 +113,7 @@ export class WebSocketBridge {
   // Identity
   private instanceId: string;
   private mode: BridgeMode = 'disconnected';
+  private phoneDeviceOnly = false;
   private port: number;
   private host: string;
   private handshakeTimeoutMs: number;
@@ -284,10 +285,10 @@ export class WebSocketBridge {
       this._closeExpiredDevice(deviceTarget.deviceId, deviceTarget.socket);
     }
     const liveDevice = this._soleOpenDevice();
-    const extensionReady = this.mode === 'hub'
+    const extensionReady = !this.phoneDeviceOnly && this.mode === 'hub'
       && this.connected
       && this.extensionClient?.readyState === WebSocket.OPEN;
-    const relayReady = this.mode === 'relay' && this.connected && this.hubConnection !== null;
+    const relayReady = !this.phoneDeviceOnly && this.mode === 'relay' && this.connected && this.hubConnection !== null;
     if (!extensionReady && !liveDevice && !relayReady) {
       console.error(`[FSB Bridge ${this.instanceId}] sendAndWait: NOT CONNECTED (mode=${this.mode})`);
       throw new Error(FSB_ERROR_MESSAGES['extension_not_connected']);
@@ -356,8 +357,16 @@ export class WebSocketBridge {
     });
   }
 
-  /** Whether this bridge can reach the extension (directly or via relay). */
+  requirePhoneDevice(): void {
+    this.phoneDeviceOnly = true;
+  }
+
+  /** Whether the selected transport has a connected target. */
   get isConnected(): boolean {
+    if (this.phoneDeviceOnly) {
+      const phone = this._soleOpenDevice();
+      return phone !== null && this._deviceBindingLive(phone.deviceId);
+    }
     return this.topology.extensionConnected || this._soleOpenDevice() !== null;
   }
 

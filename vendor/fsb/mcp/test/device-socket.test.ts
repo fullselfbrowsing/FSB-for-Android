@@ -1,3 +1,4 @@
+import './bridge-test-home.js';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
@@ -366,17 +367,30 @@ describe('device socket', { concurrency: false }, () => {
     rememberLocalDevice(deviceRecord);
 
     await withBridge(async (bridge, url) => {
+      bridge.requirePhoneDevice();
       const chrome = chromeSocket(url, sessionSecret);
       const device = new WebSocket(url, { origin: `fsb-device://${deviceId}` });
       try {
         assert.equal(await opened(chrome), true);
+        assert.equal(bridge.isConnected, false);
+        await assert.rejects(bridge.sendAndWait({ type: 'mcp:get-page-snapshot', payload: {} }));
         assert.equal(await opened(device), true, 'device origin accepted');
         assert.equal(chrome.readyState, WebSocket.OPEN);
         assert.equal(bridge.topology.extensionConnected, true);
         assert.notEqual(bridge.topology.lastDisconnectReason, 'extension_replaced');
 
+        const phoneFrames = collect(device);
+        const chromeFrames = collect(chrome);
         device.send(JSON.stringify({ type: 'device:auth', payload: { secret } }));
         await delay(150);
+        assert.equal(bridge.isConnected, true);
+        const pending = bridge.sendAndWait({ type: 'mcp:get-page-snapshot', payload: {} }, { timeout: 1500 });
+        await delay(100);
+        const frame = phoneFrames.map(parsedFrame).find((entry) => entry?.type === 'mcp:get-page-snapshot');
+        assert.ok(frame);
+        assert.equal(chromeFrames.map(parsedFrame).some((entry) => entry?.type === 'mcp:get-page-snapshot'), false);
+        device.send(JSON.stringify({ id: frame.id, type: 'mcp:result', payload: { success: true } }));
+        assert.equal((await pending).success, true);
         assert.equal(chrome.readyState, WebSocket.OPEN);
         assert.equal(bridge.topology.extensionConnected, true);
         assert.notEqual(bridge.topology.lastDisconnectReason, 'extension_replaced');

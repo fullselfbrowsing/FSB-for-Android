@@ -1,3 +1,4 @@
+import './bridge-test-home.js';
 import assert from 'node:assert/strict';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, test } from 'node:test';

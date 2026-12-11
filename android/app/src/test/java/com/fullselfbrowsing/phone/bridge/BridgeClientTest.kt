@@ -159,6 +159,22 @@ class BridgeClientTest {
         assertNotEquals("not-ready", result.errorCode)
     }
 
+    @Test
+    fun executorSideConfirmationIsPresentedOnce() {
+        val supervisor = SafetySupervisor()
+        val client = BridgeClient(TokenStore(Files.createTempDirectory("fsb-gate").toFile()), supervisor)
+        var shown = 0
+        client.onConfirmation = { shown++ }
+        client.actionHandler = {
+            supervisor.gate.open("cdpClickAt")
+            HandleResult(false, "confirmation_pending")
+        }
+        val raw = """{"id":"native-gate","type":"mcp:execute-action","payload":{"tool":"cdpClickAt"}}"""
+        assertTrue(client.handle(raw).hold)
+        assertFalse(client.handle(raw).hold)
+        assertEquals(1, shown)
+    }
+
     private fun qr(exp: Long, dial: String, purpose: String, name: String = ""): String {
         return """{"v":1,"purpose":"$purpose","token":"tok-$exp","exp":$exp,"dial":"$dial","name":"$name"}"""
     }

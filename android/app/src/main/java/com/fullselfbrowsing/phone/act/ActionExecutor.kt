@@ -30,6 +30,7 @@ class ActionExecutor(
     private val focusedNode: () -> MaskNode? = { null },
     private val packageLookup: (String?) -> String? = { null },
     private val environment: () -> ActionEnvironment = { ActionEnvironment() },
+    private val windowPackage: (Int) -> String? = { null },
     private val secrets: TypedSecrets = TypedSecrets(),
     private val clock: SettleClock = InstantSettle(),
 ) {
@@ -187,9 +188,11 @@ class ActionExecutor(
             }
             "navigate", "open_tab" -> launch(tool, raw)
             "switch_tab" -> {
-                val tab = EnvelopeCodec.field(raw, "tabId") ?: ""
-                sink.launch(tab)
-                ok(tool, status = tab)
+                val tab = EnvelopeCodec.field(raw, "tabId")?.toIntOrNull()
+                val pkg = tab?.let(windowPackage)
+                    ?: return ActionResult(false, "tab_unavailable", tool)
+                if (NoGoList.refuses(pkg)) return ActionResult(false, "no_go", tool)
+                acted(tool, status = tab.toString()) { sink.launch(pkg) }
             }
             "close_tab" -> {
                 sink.home()

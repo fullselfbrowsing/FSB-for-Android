@@ -43,6 +43,7 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   const server = createServer();
   setPhoneWording(options.phone === true);
   if (options.phone === true) {
+    bridge.requirePhoneDevice();
     registerPhoneTools(server, bridge, queue);
     const original = server.tool;
     const allow = options.remote === true ? isRemoteAdvertised : isPhoneAdvertised;

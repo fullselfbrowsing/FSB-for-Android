@@ -130,7 +130,12 @@ class BridgeClient(
                 return HandleResult(success = false, errorCode = decision.code)
             }
             lastActionId = EnvelopeCodec.field(raw, "id")
-            return actionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
+            val result = actionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
+            if (result.errorCode == "confirmation_pending" && !wasPending && supervisor.gate.isPending) {
+                onConfirmation?.invoke(raw)
+                return HandleResult(false, result.errorCode, hold = true)
+            }
+            return result
         }
         if (type == "mcp:task-status" || type in ROUTED) {
             return perceptionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")

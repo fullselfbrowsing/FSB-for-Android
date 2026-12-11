@@ -4,8 +4,13 @@ import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
 import com.fullselfbrowsing.phone.project.DomProjector
 import com.fullselfbrowsing.phone.project.Fixture
 import com.fullselfbrowsing.phone.project.Projector
+import com.fullselfbrowsing.phone.project.RefTable
+import com.fullselfbrowsing.phone.project.UiNode
+import com.fullselfbrowsing.phone.project.WindowFilter
+import com.fullselfbrowsing.phone.safety.DataMark
 import com.fullselfbrowsing.phone.record.SessionRecorder
 import com.fullselfbrowsing.phone.safety.NoGoList
+import com.fullselfbrowsing.phone.safety.PasswordMask
 import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import com.fullselfbrowsing.phone.safety.TypedSecrets
@@ -17,6 +22,7 @@ class Perception(
     val recorder: SessionRecorder = SessionRecorder(),
     private val live: (() -> Fixture)? = null,
     private val secrets: TypedSecrets = TypedSecrets(),
+    private val refs: RefTable? = null,
 ) {
     var captures: Int = 0
     var secure: Boolean = false
@@ -48,6 +54,7 @@ class Perception(
         }
         val current = live?.invoke() ?: fixture
         screenGuard(current)?.let { return PerceptionResult(false, "", errorCode = it) }
+        if (tool == "getText" || tool == "getAttribute") return readNode(current, raw, tool)
         if (type == "mcp:get-dom") {
             val cap = DomProjector.cap(raw)
             val text = DomProjector.project(current.nodes, cap, secrets)
@@ -58,6 +65,42 @@ class Perception(
         }
         val projected = projector.project(current)
         return PerceptionResult(success = true, text = projected.snapshot, image = null)
+    }
+
+    private fun readNode(fixture: Fixture, raw: String, tool: String): PerceptionResult {
+        val reference = EnvelopeCodec.field(raw, "ref")
+        val table = refs
+        val key = reference?.let { table?.keyFor(it) }
+        if (key == null || table == null) return PerceptionResult(false, "", errorCode = "refStale")
+        fun visible(nodes: List<UiNode>): Sequence<UiNode> = sequence {
+            for (node in nodes) {
+                if (WindowFilter.keep(node) && node.visible && node.packageName == fixture.packageName &&
+                    node.windowId == fixture.windowId
+                ) {
+                    yield(node)
+                    yieldAll(visible(node.children))
+                }
+            }
+        }
+        val node = visible(fixture.nodes).filter { table.primaryKey(it) == key }.take(2).toList().singleOrNull()
+            ?: return PerceptionResult(false, "", errorCode = "refStale")
+        val masked = PasswordMask.maskNode(node, secrets, otpContext = true)
+        val value = if (tool == "getText") masked.text.ifBlank { masked.contentDescription } else {
+            when (EnvelopeCodec.field(raw, "attribute")) {
+                "text", "value" -> masked.text
+                "contentDescription", "aria-label" -> masked.contentDescription
+                "hint" -> masked.hint
+                "id", "resourceId" -> secrets.redactVault(node.resourceId)
+                "class", "className" -> secrets.redactVault(node.className)
+                "checked" -> node.checked.toString()
+                "disabled" -> (!node.enabled).toString()
+                "enabled" -> node.enabled.toString()
+                "selected" -> node.selected.toString()
+                "clickable" -> node.clickable.toString()
+                else -> return PerceptionResult(false, "", errorCode = "attribute_unavailable")
+            }
+        }
+        return PerceptionResult(true, DataMark.wrap(value.take(2_048)))
     }
 
     private fun capture(raw: String): PerceptionResult {

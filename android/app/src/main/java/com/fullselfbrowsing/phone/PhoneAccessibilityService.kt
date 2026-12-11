@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.session.MediaSession
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import com.fullselfbrowsing.phone.act.ActionEnvironment
 import com.fullselfbrowsing.phone.act.ActionExecutor
@@ -167,6 +168,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     packageName = info.packageName,
                 )
             },
+            windowPackage = ::packageForWindow,
             secrets = secrets,
             clock = RealSettle(),
         )
@@ -180,6 +182,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             recorder = recorder,
             live = { currentFixture() },
             secrets = secrets,
+            refs = refs,
         )
     }
 
@@ -462,12 +465,53 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun dispatchPerception(raw: String): HandleResult {
         val type = EnvelopeCodec.field(raw, "type")
-        if (type == "mcp:get-tabs") return executor.handle(raw).toHandle()
+        if (type == "mcp:get-tabs") return listAppWindows()
         val result = perception.handle(raw)
         if (type == "mcp:task-status") {
             result.status?.let { memory.finish(foregroundInfo().packageName, it) }
         }
         return result.toHandle()
+    }
+
+    private fun listAppWindows(): HandleResult {
+        if (recordingBlocked()) return HandleResult(false, "observation_unavailable")
+        val tabs = appWindows().map { window ->
+            val label = runCatching {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(window.pkg, 0)).toString()
+            }.getOrDefault(window.pkg)
+            mapOf(
+                "id" to window.id,
+                "tabId" to window.id,
+                "package" to window.pkg,
+                "title" to DataMark.wrap(secrets.redactVault(label)),
+                "url" to "app://${window.pkg}",
+                "active" to window.active,
+            )
+        }
+        val launchable = catalog.list().filter { it.packageName != packageName && !NoGoList.refuses(it.packageName) }
+            .map { mapOf("package" to it.packageName, "title" to DataMark.wrap(secrets.redactVault(it.label))) }
+        return HandleResult(true, null, mapOf("tabs" to tabs, "launchableApps" to launchable))
+    }
+
+    private fun packageForWindow(id: Int): String? {
+        val windows = appWindows()
+        val target = windows.firstOrNull { it.id == id } ?: return null
+        return target.pkg.takeIf { pkg -> windows.count { it.pkg == pkg } == 1 }
+    }
+
+    private fun appWindows(): List<AppWindow> {
+        val current = getWindows().orEmpty()
+        return try {
+            current.mapNotNull { window ->
+                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@mapNotNull null
+                val root = window.root ?: return@mapNotNull null
+                val pkg = try { root.packageName?.toString() } finally { root.recycle() }
+                if (pkg.isNullOrBlank() || pkg == packageName || NoGoList.refuses(pkg)) return@mapNotNull null
+                AppWindow(window.id, pkg, window.isActive)
+            }
+        } finally {
+            current.forEach { it.recycle() }
+        }
     }
 
     private fun dispatchObservation(raw: String): HandleResult? {
@@ -587,6 +631,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             private set
     }
 }
+
+private data class AppWindow(val id: Int, val pkg: String, val active: Boolean)
 
 object PhoneEventWiring {
     fun onAccessibilityEvent(eventType: Int, sink: GestureSink, latch: PauseLatch) {
