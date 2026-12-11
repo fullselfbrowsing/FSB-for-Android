@@ -43,11 +43,13 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   const server = createServer();
   setPhoneWording(options.phone === true);
   if (options.phone === true) {
-    const original = server.tool.bind(server);
+    registerPhoneTools(server, bridge, queue);
+    const original = server.tool;
     const allow = options.remote === true ? isRemoteAdvertised : isPhoneAdvertised;
+    const parityNames = new Set(PHONE_TOOLS.map(({ name }) => name));
     server.tool = ((name: string, ...args: unknown[]) => {
-      if (!allow(name)) return undefined;
-      return original(name, ...(args as []));
+      if (!allow(name) || parityNames.has(name)) return undefined;
+      return Reflect.apply(original, server, [name, ...args]);
     }) as typeof server.tool;
   }
 
@@ -70,7 +72,6 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   registerCapabilityTools(server, bridge, queue, agentScope);
   if (options.phone === true && options.remote === true) {
     registerRemoteLongAction((tool) => {
-      if (PHONE_TOOLS.some(({ name }) => name === tool.name)) return;
       server.tool(tool.name, tool.description, async (args: Record<string, unknown>) => {
         const result = await tool.call(args, `${tool.name}-${Date.now()}`);
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
@@ -79,7 +80,6 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   } else {
     registerAutopilotTools(server, bridge, queue, agentScope);
   }
-  if (options.phone === true) registerPhoneTools(server, bridge, queue);
   registerResources(server, bridge);
   if (options.phone === true) registerPhonePrompts(server);
   else registerPrompts(server);

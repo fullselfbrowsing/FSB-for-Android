@@ -4,6 +4,7 @@ import type { WebSocketBridge } from '../bridge.js';
 import type { TaskQueue } from '../queue.js';
 import { jsonSchemaToZod, type ToolDefinition } from '../tools/schema-bridge.js';
 import type { MCPMessage, MCPMessageType } from '../types.js';
+import { OBSERVATION_TOOLS } from './observation-tools.js';
 
 export type PhoneTool = {
   name: string;
@@ -22,6 +23,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const ref = /^e[1-9][0-9]{0,8}$/;
 
 export const PHONE_TOOLS: readonly PhoneTool[] = [
+  ...OBSERVATION_TOOLS,
   {
     name: 'list_credentials',
     type: 'mcp:list-credentials',

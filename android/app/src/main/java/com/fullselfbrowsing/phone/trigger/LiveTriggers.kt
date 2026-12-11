@@ -1,0 +1,190 @@
+package com.fullselfbrowsing.phone.trigger
+
+import com.fullselfbrowsing.phone.bridge.HandleResult
+import com.fullselfbrowsing.phone.project.RefTable
+import com.fullselfbrowsing.phone.project.UiNode
+import com.fullselfbrowsing.phone.project.WindowFilter
+import com.fullselfbrowsing.phone.safety.PasswordMask
+import com.fullselfbrowsing.phone.safety.TypedSecrets
+import org.json.JSONObject
+import java.util.UUID
+
+internal class LiveTriggers(
+    private val refs: RefTable,
+    private val secrets: TypedSecrets,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val watches = LinkedHashMap<String, Watch>()
+
+    @Synchronized
+    fun arm(pkg: String, nodes: List<UiNode>, input: JSONObject): HandleResult {
+        expire()
+        if (input.optString("watch", "live-observe") != "live-observe") return failure("watch_not_supported")
+        if (!input.optBoolean("detached", true)) return failure("blocking_watch_not_supported")
+        val condition = input.optJSONObject("condition")?.let { TriggerCondition.parse(it) }
+            ?: return failure("invalid_condition")
+        val id = input.optString("trigger_id").ifBlank { UUID.randomUUID().toString() }
+        if (!validId.matches(id)) return failure("invalid_trigger_id")
+        if (id in watches) return failure("trigger_id_in_use")
+        if (watches.values.count { it.active } >= ACTIVE_LIMIT) return failure("trigger_cap")
+        val selector = input.optString("selector")
+        val candidates = nodesFor(pkg, nodes)
+        val target = if (refPattern.matches(selector)) {
+            val key = refs.keyFor(selector) ?: return failure("refStale")
+            candidates.singleOrNull { refs.primaryKey(it) == key }
+        } else {
+            candidates.singleOrNull { it.resourceId == selector && selector.isNotBlank() }
+        } ?: return failure("locator_unavailable")
+        val locator = when {
+            !target.uniqueId.isNullOrBlank() -> Locator(target.uniqueId, true)
+            target.resourceId.isNotBlank() -> Locator(target.resourceId, false)
+            else -> return failure("stable_locator_required")
+        }
+        val extract = input.optString("extract", "text")
+        val attribute = input.optString("attribute", input.optString("attrName"))
+        if (extract !in setOf("text", "number", "attribute") ||
+            extract == "attribute" && attribute !in setOf("text", "content_description", "checked", "selected", "enabled")
+        ) return failure("invalid_extraction")
+        val baseline = extract(target, extract, attribute) ?: return failure("locator_unavailable")
+        val timeout = input.optLong("timeout_ms", DEFAULT_TIMEOUT)
+        if (timeout !in 1..MAX_TIMEOUT) return failure("invalid_timeout")
+        while (watches.size >= HISTORY_LIMIT) {
+            val firstTerminal = watches.values.firstOrNull { !it.active } ?: break
+            watches.remove(firstTerminal.id)
+        }
+        val watch = Watch(id, pkg, locator, extract, attribute, baseline, condition, now() + timeout,
+            input.optBoolean("rearm_on_fire"))
+        watches[id] = watch
+        return ok(watch.payload() + mapOf("outcome" to "detached", "detached" to true))
+    }
+
+    @Synchronized
+    fun onContentChanged(pkg: String, nodes: List<UiNode>) {
+        expire()
+        val active = watches.values.filter { it.active && it.pkg == pkg }
+        if (active.isEmpty()) return
+        val candidates = nodesFor(pkg, nodes)
+        for (watch in active) {
+            val node = candidates.singleOrNull {
+                if (watch.locator.unique) it.uniqueId == watch.locator.value
+                else it.resourceId == watch.locator.value
+            } ?: continue
+            val value = extract(node, watch.extract, watch.attribute) ?: continue
+            val satisfied = watch.condition.evaluate(watch.baseline, value) ?: continue
+            if (satisfied && !watch.satisfied) {
+                watch.fires++
+                watch.lastFired = now()
+                if (!watch.rearm) watch.status = "fired"
+                watch.baseline = value
+            }
+            watch.satisfied = satisfied
+        }
+    }
+
+    @Synchronized
+    fun hasActive(pkg: String): Boolean {
+        expire()
+        return watches.values.any { it.active && it.pkg == pkg }
+    }
+
+    @Synchronized
+    fun clear() {
+        watches.clear()
+    }
+
+    @Synchronized
+    fun status(id: String): HandleResult {
+        expire()
+        return watches[id]?.let { ok(it.payload()) } ?: failure("trigger_not_found")
+    }
+
+    @Synchronized
+    fun stop(id: String): HandleResult {
+        expire()
+        val watch = watches[id] ?: return ok(mapOf("trigger_id" to id, "stopped" to false))
+        if (watch.active) watch.status = "stopped"
+        return ok(watch.payload())
+    }
+
+    @Synchronized
+    fun list(input: JSONObject): HandleResult {
+        expire()
+        val filter = input.optString("status")
+        val includeTerminal = input.optBoolean("include_terminal") || filter.isNotBlank()
+        return ok(mapOf("triggers" to watches.values.asSequence()
+            .filter { includeTerminal || it.active }
+            .filter { filter.isBlank() || it.status == filter }
+            .map { it.payload() }.toList()))
+    }
+
+    private fun expire() {
+        val time = now()
+        for (watch in watches.values) {
+            if (watch.active && time >= watch.deadline) watch.status = "timed_out"
+        }
+    }
+
+    private fun nodesFor(pkg: String, nodes: List<UiNode>): List<UiNode> = buildList {
+        fun walk(node: UiNode) {
+            if (!WindowFilter.keep(node) || node.packageName != pkg || !node.visible) return
+            add(node)
+            node.children.forEach(::walk)
+        }
+        nodes.forEach(::walk)
+    }
+
+    private fun extract(node: UiNode, mode: String, attribute: String): String? {
+        val masked = PasswordMask.maskNode(node, secrets, otpContext = true)
+        if (masked.text != node.text || masked.hint != node.hint ||
+            masked.contentDescription != node.contentDescription || masked.password
+        ) return null
+        val value = if (mode != "attribute") node.text.ifBlank { node.contentDescription } else when (attribute) {
+            "content_description" -> node.contentDescription
+            "checked" -> node.checked.toString()
+            "selected" -> node.selected.toString()
+            "enabled" -> node.enabled.toString()
+            else -> node.text
+        }
+        return value.trim().take(2_048)
+    }
+
+    private data class Locator(val value: String, val unique: Boolean)
+
+    private data class Watch(
+        val id: String,
+        val pkg: String,
+        val locator: Locator,
+        val extract: String,
+        val attribute: String,
+        var baseline: String,
+        val condition: TriggerCondition,
+        val deadline: Long,
+        val rearm: Boolean,
+        var status: String = "armed",
+        var satisfied: Boolean = false,
+        var fires: Int = 0,
+        var lastFired: Long? = null,
+    ) {
+        val active get() = status == "armed"
+
+        fun payload(): Map<String, Any?> = mapOf(
+            "trigger_id" to id,
+            "package" to pkg,
+            "watch" to "live-observe",
+            "status" to status,
+            "fire_count" to fires,
+            "last_event" to lastFired?.let { mapOf("timestamp" to it, "matched" to true) },
+        )
+    }
+
+    companion object {
+        private const val ACTIVE_LIMIT = 8
+        private const val HISTORY_LIMIT = 64
+        private const val DEFAULT_TIMEOUT = 120_000L
+        private const val MAX_TIMEOUT = 240_000L
+        private val validId = Regex("[A-Za-z0-9_-]{1,80}")
+        private val refPattern = Regex("e[1-9][0-9]{0,9}")
+        private fun ok(data: Map<String, Any?>) = HandleResult(true, null, data)
+        private fun failure(code: String) = HandleResult(false, code)
+    }
+}

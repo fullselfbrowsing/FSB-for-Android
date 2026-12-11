@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocketServer, WebSocket } from 'ws';
 import { readBridgeAuthState } from './bridge-auth.js';
 import type { WebSocketBridge } from './bridge.js';
 import { compareSecret } from './phone/device-session.js';

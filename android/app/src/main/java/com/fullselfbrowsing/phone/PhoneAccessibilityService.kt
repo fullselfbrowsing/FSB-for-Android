@@ -32,18 +32,24 @@ import com.fullselfbrowsing.phone.project.LiveTree
 import com.fullselfbrowsing.phone.project.Projector
 import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.project.WindowMapper
+import com.fullselfbrowsing.phone.record.PackageGuides
+import com.fullselfbrowsing.phone.record.PackageMemory
 import com.fullselfbrowsing.phone.record.SessionRecorder
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
 import com.fullselfbrowsing.phone.safety.ConfirmationGate
+import com.fullselfbrowsing.phone.safety.DataMark
 import com.fullselfbrowsing.phone.safety.NoGoList
 import com.fullselfbrowsing.phone.safety.PauseLatch
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import com.fullselfbrowsing.phone.safety.TypedSecrets
 import com.fullselfbrowsing.phone.shell.ConfirmationActivity
 import com.fullselfbrowsing.phone.shell.VaultActivity
+import com.fullselfbrowsing.phone.trigger.LiveTriggers
 import com.fullselfbrowsing.phone.vault.VaultController
 import com.fullselfbrowsing.phone.vault.VaultForeground
+import org.json.JSONObject
+import java.io.File
 
 class PhoneAccessibilityService : AccessibilityService() {
     val badge = OverlayBadge()
@@ -56,6 +62,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val liveTree = LiveTree(this, refs)
     private val projector = Projector(refs, secrets)
     private val recorder = SessionRecorder(secrets)
+    private val memory by lazy { PackageMemory(File(filesDir, "package-memory.tsv")) }
+    private val triggers = LiveTriggers(refs, secrets)
     private val catalog = AppCatalog(emptyList())
     internal val vault by lazy {
         VaultController(
@@ -77,9 +85,12 @@ class PhoneAccessibilityService : AccessibilityService() {
             client.contextProvider = { raw -> actionContext(raw) }
             client.actionHandler = { raw -> dispatchAction(raw) }
             client.perceptionHandler = { raw -> dispatchPerception(raw) }
-            client.phoneToolHandler = { raw -> vault.handle(raw) }
+            client.phoneToolHandler = { raw -> vault.handle(raw) ?: dispatchObservation(raw) }
             client.privateSurfaceVisible = ::vaultSurfaceProtected
-            client.onDisconnected = { vault.disconnect() }
+            client.onDisconnected = {
+                vault.disconnect()
+                triggers.clear()
+            }
             client.onConfirmation = { raw ->
                 if (pendingRaw == null) pendingRaw = raw
                 showGate()
@@ -162,7 +173,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             val id = raw?.let { EnvelopeCodec.field(it, "id") }
             if (id != null) {
                 val result = if (approved && raw != null) {
-                    executor.execute(raw).toHandle()
+                    dispatchAction(raw)
                 } else {
                     HandleResult(success = false, errorCode = "confirmation_pending")
                 }
@@ -223,6 +234,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                 supervisor.selfDisabled = true
                 stopAgent()
             }
+        }
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            val pkg = event.packageName?.toString() ?: return
+            if (!triggers.hasActive(pkg) || supervisor.selfDisabled || pauseLatch.paused ||
+                supervisor.gate.isPending || gateVisible || vaultSurfaceProtected() ||
+                locked() || bridge.dropped || foregroundInfo().packageName != pkg
+            ) return
+            triggers.onContentChanged(pkg, readWindows())
         }
     }
 
@@ -296,13 +315,56 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun dispatchAction(raw: String): HandleResult {
         val tool = EnvelopeCodec.field(raw, "tool")
         if (tool == "getText" || tool == "getAttribute") return perception.handle(raw).toHandle()
-        return executor.execute(raw).toHandle()
+        val ref = EnvelopeCodec.field(raw, "ref")
+        val pkg = liveTree.packageOf(ref) ?: foregroundInfo().packageName
+        val result = executor.execute(raw)
+        if (result.success) memory.observed(pkg, result.tool)
+        return result.toHandle()
     }
 
     private fun dispatchPerception(raw: String): HandleResult {
         val type = EnvelopeCodec.field(raw, "type")
         if (type == "mcp:get-tabs") return executor.handle(raw).toHandle()
-        return perception.handle(raw).toHandle()
+        val result = perception.handle(raw)
+        if (type == "mcp:task-status") {
+            result.status?.let { memory.finish(foregroundInfo().packageName, it) }
+        }
+        return result.toHandle()
+    }
+
+    private fun dispatchObservation(raw: String): HandleResult? {
+        val type = EnvelopeCodec.field(raw, "type")
+        if (type !in observationTypes) return null
+        val payload = runCatching { JSONObject(raw).getJSONObject("payload") }.getOrNull()
+            ?: return HandleResult(false, "invalid_arguments")
+        val pkg = foregroundInfo().packageName
+        if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
+        if (locked() || bridge.dropped || NoGoList.refuses(pkg)) {
+            mainExecutor.execute { stopAgent() }
+            return HandleResult(false, "observation_unavailable")
+        }
+        if (gateVisible || supervisor.gate.isPending) return HandleResult(false, "confirmation_pending")
+        val requested = payload.optString("domain").ifBlank { pkg }
+        return when (type) {
+            "mcp:trigger" -> {
+                if (pauseLatch.paused) return HandleResult(false, "paused")
+                triggers.arm(pkg, readWindows(), payload)
+            }
+            "mcp:stop-trigger" -> triggers.stop(payload.optString("trigger_id"))
+            "mcp:get-trigger-status" -> triggers.status(payload.optString("trigger_id"))
+            "mcp:list-triggers" -> triggers.list(payload)
+            "mcp:search-memory" -> {
+                val matches = if (payload.optString("type", "task") == "task") {
+                    memory.search(requested, payload.optString("query"), payload.optInt("topN", 5))
+                } else emptyList()
+                HandleResult(true, null, mapOf("memories" to matches))
+            }
+            "mcp:get-memory" -> HandleResult(true, null, mapOf("stats" to memory.stats(requested)))
+            else -> {
+                val guide = PackageGuides.text[requested] ?: return HandleResult(false, "guide_not_found")
+                HandleResult(true, null, mapOf("package" to requested, "guide" to DataMark.wrap(guide)))
+            }
+        }
     }
 
     private fun actionContext(raw: String): com.fullselfbrowsing.phone.bridge.ActionContext {
@@ -362,6 +424,10 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun vaultSurfaceProtected(): Boolean = vault.busy || VaultActivity.visible
 
     companion object {
+        private val observationTypes = setOf(
+            "mcp:trigger", "mcp:stop-trigger", "mcp:get-trigger-status", "mcp:list-triggers",
+            "mcp:search-memory", "mcp:get-memory", "mcp:get-site-guides",
+        )
         var active: PhoneAccessibilityService? = null
             private set
     }

@@ -1,0 +1,42 @@
+package com.fullselfbrowsing.phone.record
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class PackageMemoryTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun restoresRankedPackageScopedOutcomes() {
+        val file = File(tmp.root, "memory")
+        var time = 100L
+        val memory = PackageMemory(file) { time++ }
+        memory.observed("com.example.clock", "click")
+        memory.observed("com.example.clock", "private message body")
+        memory.observed("com.example.list", "type")
+        memory.finish("com.example.clock", "completed")
+        memory.observed("com.example.clock", "click")
+        memory.finish("com.example.clock", "partial")
+        val restored = PackageMemory(file) { time }
+        val results = restored.search("com.example.clock", "tapped", 5)
+        assertEquals(2, results.size)
+        assertTrue(results.first()["text"].toString().contains("partial"))
+        assertTrue(results.first()["text"].toString().startsWith("<<untrusted-content>>"))
+        assertEquals(emptyList<Any>(), restored.search("com.example.list", "tapped", 5))
+        assertFalse(file.readText().contains("private message body"))
+        assertEquals(2, restored.stats("com.example.clock")["totalCount"])
+    }
+
+    @Test fun evictsOldestAndProvidesTwelveUniqueGuides() {
+        val file = File(tmp.root, "memory")
+        val memory = PackageMemory(file)
+        memory.finish("com.example.evicted", "completed")
+        repeat(PackageMemory.MAX_ENTRIES) { memory.finish("com.example.list", "completed") }
+        assertEquals(PackageMemory.MAX_ENTRIES, memory.stats(null)["totalCount"])
+        assertEquals(0, memory.stats("com.example.evicted")["totalCount"])
+        assertTrue(file.length() <= PackageMemory.MAX_BYTES)
+        assertEquals(12, PackageGuides.text.size)
+    }
+}

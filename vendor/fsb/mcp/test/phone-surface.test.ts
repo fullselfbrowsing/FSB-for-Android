@@ -90,6 +90,13 @@ describe('phone surface', { concurrency: false }, () => {
         _registeredTools: Record<string, { inputSchema: { shape: object } }>;
       })._registeredTools.fill_credential.inputSchema.shape;
       assert.deepEqual(Object.keys(extensionArgs), ['domain', 'tab_id']);
+      const trigger = listed.find((tool) => tool.name === 'trigger');
+      assert.ok(trigger);
+      assert.doesNotMatch(JSON.stringify(trigger), /refresh-poll/);
+      const condition = { kind: 'threshold', operator: '>=', target: 10 };
+      await client.callTool({ name: 'trigger', arguments: { selector: 'e4', condition } });
+      assert.deepEqual(requests.at(-1), { type: 'mcp:trigger', payload: { selector: 'e4', condition } });
+      assert.ok(listed.some((tool) => tool.name === 'get_site_guide'));
     } finally {
       await client.close();
       await server.close();

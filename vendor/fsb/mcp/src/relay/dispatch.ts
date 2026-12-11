@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { normalizeRefSelector } from '../phone/ref-selector.ts';
+import { normalizeRefSelector } from '../phone/ref-selector.js';
 import { PHONE_TOOLS, phoneToolRequest } from '../phone/parity-tools.js';
-import { PARAM_TRANSFORMS, TOOL_REGISTRY } from '../tools/schema-bridge.ts';
-import { currentBindingId, dispatchFrame, type DeviceResult } from './device-hub.ts';
-import { inflightCall, invocationKey, recall, remember, trackInflight } from './idempotency.ts';
+import { PARAM_TRANSFORMS, TOOL_REGISTRY } from '../tools/schema-bridge.js';
+import { currentBindingId, dispatchFrame, type DeviceResult } from './device-hub.js';
+import { inflightCall, invocationKey, recall, remember, trackInflight } from './idempotency.js';
 
 const reads: Record<string, string> = {
   get_page_snapshot: 'mcp:get-page-snapshot',

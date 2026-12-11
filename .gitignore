@@ -1,3 +1,4 @@
 node_modules/
+vendor/fsb/mcp/build/
 *.log
 .DS_Store
