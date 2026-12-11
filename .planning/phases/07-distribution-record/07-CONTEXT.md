@@ -1,6 +1,6 @@
 # Phase 7: Distribution record
 
-**Status:** Ready for planning  
+**Status:** Ready for planning
 **Mode:** Autonomous
 
 <domain>

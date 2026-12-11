@@ -85,11 +85,11 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **RD-REPLAY**: Session read tools and a signed fsb-lattice-replay/v1 replay exist. Replay starts only after one on-phone approval card. Messaging text is not stored.
 - [x] **RD-CLASSIFIER**: An injection classifier can flag a fixture screen, unbind the service, and explain. Unsure means self-disable. The model does not decide that a screen is safe.
 - [x] **RD-DATAMARK**: Logs, replay, and capability echoes use the same untrusted-content marking as live tree tools.
-- [ ] **RD-RELEASE**: A signed release APK is produced for GitHub Releases. If a verified-developer account cannot be created in this run, that gap is logged and the signed APK still exists.
-- [ ] **RD-ADB-DEFAULT**: install --phone is the documented default install path, including the Restricted Settings tap and the reboot limitation. Docs do not claim ADB skips Restricted Settings.
-- [ ] **RD-LIMITED**: The limited-distribution tester path is documented from the official FAQ read at planning time. The device cap is not hardcoded as 20.
-- [ ] **RD-PILOT-NOTE**: Docs name the Play Protect pilot markets and the separate developer-verification countries, and state that ADB installs are not subject to developer verification.
-- [ ] **RD-PLAY-DECISION**: A decision record says the autonomous agent stays off Play and the scripted SKU is not started. No scripted-SKU code exists.
+- [x] **RD-RELEASE**: A signed release APK is produced for GitHub Releases. If a verified-developer account cannot be created in this run, that gap is logged and the signed APK still exists.
+- [x] **RD-ADB-DEFAULT**: install --phone is the documented default install path, including the Restricted Settings tap and the reboot limitation. Docs do not claim ADB skips Restricted Settings.
+- [x] **RD-LIMITED**: The limited-distribution tester path is documented from the official FAQ read at planning time. The device cap is not hardcoded as 20.
+- [x] **RD-PILOT-NOTE**: Docs name the Play Protect pilot markets and the separate developer-verification countries, and state that ADB installs are not subject to developer verification.
+- [x] **RD-PLAY-DECISION**: A decision record says the autonomous agent stays off Play and the scripted SKU is not started. No scripted-SKU code exists.
 ### Direct tools
 
 - [x] **TOOL-D01**: click uses ACTION_CLICK, then a tap at the bounds centre if that action fails.
@@ -265,11 +265,11 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | RD-REPLAY | Phase 6 | Complete |
 | RD-CLASSIFIER | Phase 6 | Complete |
 | RD-DATAMARK | Phase 6 | Complete |
-| RD-RELEASE | Phase 7 | Pending |
-| RD-ADB-DEFAULT | Phase 7 | Pending |
-| RD-LIMITED | Phase 7 | Pending |
-| RD-PILOT-NOTE | Phase 7 | Pending |
-| RD-PLAY-DECISION | Phase 7 | Pending |
+| RD-RELEASE | Phase 7 | Complete |
+| RD-ADB-DEFAULT | Phase 7 | Complete |
+| RD-LIMITED | Phase 7 | Complete |
+| RD-PILOT-NOTE | Phase 7 | Complete |
+| RD-PLAY-DECISION | Phase 7 | Complete |
 | TOOL-D01 | Phase 3 | Complete |
 | TOOL-D02 | Phase 3 | Complete |
 | TOOL-D03 | Phase 3 | Complete |

@@ -23,7 +23,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - [x] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying (completed 2026-12-02)
 - [x] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory (completed 2026-12-11)
 - [x] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind (completed 2026-12-11)
-- [ ] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision
+- [x] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision (completed 2026-12-11)
 
 ## Phase Details
 
@@ -168,6 +168,11 @@ This is the safety-rail release. TOOL-A16, TOOL-A17, and TOOL-A18 are mapped to 
 - [x] 04-04-PLAN.md
 - [x] 04-05-PLAN.md
 - [x] 04-06-PLAN.md
+- [x] 04-02-PLAN.md
+- [x] 04-03-PLAN.md
+- [x] 04-04-PLAN.md
+- [x] 04-05-PLAN.md
+- [x] 04-06-PLAN.md
 **UI hint**: yes
 **Research:** yes — OAuth 2.1 on the existing Express 4 process, both wire shapes, the idempotency handle, and the Fly mount. Do not research a new Fly app.
 
@@ -190,6 +195,7 @@ TS-CONSENT stays mapped to Phase 3. This phase names the remote agent on that sa
 **Plans:** 2/2 plans complete
 
 - [x] 05-01-PLAN.md
+- [x] 05-02-PLAN.md
 - [x] 05-02-PLAN.md
 - [x] 05-02-PLAN.md
 **UI hint**: yes
@@ -215,6 +221,7 @@ RD-DESIGN stays mapped to Phase 3. Vault surfaces use those tokens. This phase d
 
 - [x] 06-01-PLAN.md
 - [x] 06-02-PLAN.md
+- [x] 06-02-PLAN.md
 **UI hint**: yes
 **Research:** yes — classifier model, threshold, and dataset. Capability descriptors are specified enough that research stays on the classifier.
 
@@ -234,7 +241,9 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
   4. The limited-distribution device cap is re-read from the official FAQ at planning time and is not hardcoded as 20, and the Play-SKU text is a decision record with no scripted-SKU code and no isAccessibilityTool.
   5. If the verified-developer account cannot be created, that gap is logged and the signed APK still exists; the Phase 2 repo-boundary check still passes.
 
-**Plans**: TBD
+**Plans:** 1/1 plans complete
+
+- [x] 07-01-PLAN.md
 **Research:** skip — documentation and a FAQ re-check at planning time. Not a Play phase.
 
 ## Coverage
@@ -249,7 +258,7 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
 | 4. Remote phone | 6/6 | Complete | 2026-12-02 |
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
-| 7. Distribution record | 0/TBD | Not started | - |
+| 7. Distribution record | 1/1 | Complete | 2026-12-11 |
 
 Split work, not a second mapping: TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 
@@ -266,4 +275,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 4. Remote phone | 6/6 | Complete | 2026-12-02 |
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
-| 7. Distribution record | 0/TBD | Not started | - |
+| 7. Distribution record | 1/1 | Complete | 2026-12-11 |

@@ -1,6 +1,6 @@
 # Phase 6: Capabilities, replay, classifier
 
-**Status:** Ready for planning  
+**Status:** Ready for planning
 **Mode:** Autonomous
 
 <domain>

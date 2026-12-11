@@ -1,6 +1,6 @@
 # Phase 5: Vault, triggers, memory
 
-**Status:** Ready for planning  
+**Status:** Ready for planning
 **Mode:** Autonomous
 
 <domain>
