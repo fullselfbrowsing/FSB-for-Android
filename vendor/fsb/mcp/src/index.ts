@@ -129,8 +129,9 @@ Usage:
   fsb-mcp-server setup              Print install snippets for common MCP clients
   fsb-mcp-server wait-for-extension Wait until the extension connects
   fsb-mcp-server install             Install FSB to an MCP client config (21 platforms)
-  fsb-mcp-server install --phone [--serial <id>] [--apk <path>]
+  fsb-mcp-server install --phone [--serial <id>] [--apk <path>] [--usb] [--host <ipv4>]
                                  Install the phone APK, reverse tcp:7225, and print a 60-second QR.
+                                 A connected phone gets a Wi-Fi code. An emulator, or --usb, gets the cable code.
                                  Open App info and tap Allow restricted settings. Restricted Settings still requires that tap.
   fsb-mcp-server install --list      Show all platforms with detection status
   fsb-mcp-server uninstall           Remove FSB from an MCP client config
@@ -139,8 +140,8 @@ Usage:
 
 Options:
   --host <host>       HTTP listen host for \`serve\` (default: ${DEFAULT_HTTP_HOST}).
-                      With \`pair --phone\`: this computer's private IPv4 address, when the wrong one is picked.
-  --usb               With \`pair --phone\`: pair over the USB cable instead of Wi-Fi
+                      With \`pair --phone\` or \`install --phone\`: this computer's private IPv4 address, when the wrong one is picked.
+  --usb               With \`pair --phone\` or \`install --phone\`: pair over the USB cable instead of Wi-Fi
   --no-lan            With \`--phone\`: do not open the Wi-Fi listener
   --port <port>       HTTP listen port for \`serve\` (default: ${DEFAULT_HTTP_PORT})
   --timeout <ms>      Wait timeout for diagnostics / wait-for-extension
@@ -670,6 +671,8 @@ async function main(): Promise<void> {
         const code = await installPhone({
           serial: typeof flags.serial === 'string' ? flags.serial : undefined,
           apk: typeof flags.apk === 'string' ? flags.apk : undefined,
+          usb: flags.usb === true,
+          host: flags.host,
         });
         if (code !== 0) process.exitCode = code;
         return;

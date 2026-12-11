@@ -1,6 +1,13 @@
 import { createSocket } from 'node:dgram';
 import { networkInterfaces } from 'node:os';
 
+/**
+ * The Wi-Fi listener's port. The loopback hub keeps 7225 and the HTTP MCP
+ * server and the native host keep 7226, so a browser FSB install on the same
+ * computer is not disturbed.
+ */
+export const LAN_PORT = 7227;
+
 function octets(address: string): number[] | null {
   if (typeof address !== 'string') return null;
   const parts = address.split('.');

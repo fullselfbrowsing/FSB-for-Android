@@ -1,14 +1,10 @@
 import { connect } from 'node:net';
 import type { WebSocketBridge } from '../bridge.js';
 import { LanListener } from '../lan-listener.js';
+import { LAN_PORT } from './lan-address.js';
 import { loadOrCreateLanIdentity, type LanIdentity } from './lan-identity.js';
 
-/**
- * The Wi-Fi listener's port. The loopback hub keeps 7225 and the HTTP MCP
- * server and the native host keep 7226, so a browser FSB install on the same
- * computer is not disturbed.
- */
-export const LAN_PORT = 7227;
+export { LAN_PORT };
 export const LAN_HOST = '0.0.0.0';
 const RETRY_MS = 5_000;
 
