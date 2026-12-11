@@ -82,8 +82,13 @@ export class LanListener {
     });
     await new Promise<void>((resolve, reject) => {
       httpServer.once('error', reject);
-      httpServer.listen(options.port, options.host, () => resolve());
+      httpServer.listen(options.port, options.host, () => {
+        httpServer.off('error', reject);
+        resolve();
+      });
     });
+    // An accept failure after this point must not take the MCP server down.
+    httpServer.on('error', () => {});
     this.httpServer = httpServer;
     this.wss = wss;
   }

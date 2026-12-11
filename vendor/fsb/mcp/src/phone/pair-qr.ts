@@ -15,18 +15,25 @@ import { mintDeviceId, mintDeviceSecret } from './device-session.js';
 
 const require = createRequire(import.meta.url);
 const QRCode = require('qrcode') as {
-  toString: (text: string, options: { type: 'terminal' }) => Promise<string>;
+  toString: (text: string, options: { type: 'terminal'; small?: boolean }) => Promise<string>;
 };
 
 const SIXTY_DAYS_MS = 60 * 24 * 60 * 60 * 1000;
 const TOKEN_TTL_MS = 60_000;
 
+export const USB_PURPOSE = 'fsb-device-pair';
+export const LAN_PURPOSE = 'fsb-device-lan';
+
+export type PairingPurpose = typeof USB_PURPOSE | typeof LAN_PURPOSE;
+
 export interface PairingPayload {
   v: 1;
-  purpose: 'fsb-device-pair';
+  purpose: PairingPurpose;
   token: string;
   exp: number;
   dial: string;
+  /** Wi-Fi pairing only: base64url SHA-256 of the listener's certificate. */
+  fp?: string;
 }
 
 export type ConsumeResult =
@@ -60,16 +67,24 @@ function loadTokens(): PairingTokenRecord[] {
   return stored.map((entry) => ({ ...entry }));
 }
 
-export function issuePairingToken(input: { now: number; dial: string }): PairingPayload {
+export function issuePairingToken(input: {
+  now: number;
+  dial: string;
+  purpose?: PairingPurpose;
+  fp?: string;
+}): PairingPayload {
   const token = randomBytes(32).toString('base64url');
   const payload: PairingPayload = {
     v: 1,
-    purpose: 'fsb-device-pair',
+    purpose: input.purpose ?? USB_PURPOSE,
     token,
     exp: input.now + TOKEN_TTL_MS,
     dial: input.dial,
+    ...(input.fp ? { fp: input.fp } : {}),
   };
   const tokens = loadTokens();
+  // The stored record keeps exactly token, exp, and dial. The purpose and the
+  // fingerprint travel in the QR only.
   const record = { token, exp: payload.exp, dial: payload.dial };
   tokens.push(record);
   rememberLocalToken(record);
@@ -99,6 +114,27 @@ export function consumePairingToken(input: { token: string; now: number }): Cons
   return { ok: true, deviceId, secret, expiresAt };
 }
 
-export async function renderTerminal(payload: PairingPayload): Promise<string> {
-  return QRCode.toString(JSON.stringify(payload), { type: 'terminal' });
+/** Lines of text the pairing commands print around the code. */
+const TEXT_LINES = 6;
+
+/**
+ * Renders the pairing QR for a terminal. A code larger than the window cannot
+ * be scanned, so when the caller passes the window size and the full-size
+ * code does not fit, the half-height rendering is used instead.
+ */
+export async function renderTerminal(
+  payload: PairingPayload,
+  options: { rows?: number; columns?: number } = {},
+): Promise<string> {
+  const text = JSON.stringify(payload);
+  const full = await QRCode.toString(text, { type: 'terminal' });
+  // Each module is one line tall and two columns wide.
+  const height = full.replace(/\n+$/, '').split('\n').length;
+  const width = height * 2;
+  const tooTall = typeof options.rows === 'number' && options.rows > 0 && height + TEXT_LINES > options.rows;
+  const tooWide = typeof options.columns === 'number' && options.columns > 0 && width > options.columns;
+  if (tooTall || tooWide) {
+    return QRCode.toString(text, { type: 'terminal', small: true });
+  }
+  return full;
 }
