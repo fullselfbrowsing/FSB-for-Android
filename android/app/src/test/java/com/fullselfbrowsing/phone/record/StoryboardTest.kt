@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StoryboardTest {
+    @Test fun aFrameAdvancesPlaybackByItsLengthTimesTheSpeedAndALongGapDoesNotSkipAhead() {
+        assertEquals(16.0, Storyboard.advance(16_000_000, 1f), 1e-9)
+        assertEquals(64.0, Storyboard.advance(16_000_000, 4f), 1e-9)
+        assertEquals(8.0, Storyboard.advance(16_000_000, .5f), 1e-9)
+        assertEquals(100.0, Storyboard.advance(300_000_000_000, 1f), 1e-9)
+        assertEquals(400.0, Storyboard.advance(300_000_000_000, 4f), 1e-9)
+        assertEquals(0.0, Storyboard.advance(-5_000_000, 1f), 1e-9)
+    }
+
     private val id = "6f1c2a34-5b6d-4e7f-8a9b-0c1d2e3f4a5b"
     private val frames = listOf(
         RecordedFrame(0, "0001.webp", null, 1080, 2400),

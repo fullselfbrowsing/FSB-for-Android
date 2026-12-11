@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 reads this file in place of data_extraction_rules.xml. Session recordings stay on this phone. -->
+<full-backup-content>
+    <exclude domain="file" path="recordings" />
+</full-backup-content>

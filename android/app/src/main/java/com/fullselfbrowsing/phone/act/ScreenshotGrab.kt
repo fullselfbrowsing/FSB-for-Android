@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
+import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
@@ -101,7 +102,7 @@ object ScreenshotGrab {
         val sourceHeight = software.height
         val width = ScreenshotPolicy.WIDTH
         val height = ((sourceHeight * (width.toFloat() / sourceWidth.coerceAtLeast(1))).toInt()).coerceAtLeast(1)
-        val scaled = if (sourceWidth == width) software else Bitmap.createScaledBitmap(software, width, height, true)
+        val scaled = if (sourceWidth == width) software else software.scale(width, height)
         if (scaled !== software) software.recycle()
         return Shot(scaled, false, sourceWidth, sourceHeight)
     }

@@ -47,6 +47,8 @@ internal fun ControlPanel(paused: Boolean, scan: () -> Unit, vault: () -> Unit, 
     val saved = appearance()
     var draft by remember(saved) { mutableStateOf(saved) }
     var watching by rememberSaveable { mutableStateOf<String?>(null) }
+    // Above the player, so returning from it keeps the list where it was.
+    val scroll = rememberScrollState()
     BackHandler(watching != null) { watching = null }
     val open = watching
     if (open != null) {
@@ -56,7 +58,7 @@ internal fun ControlPanel(paused: Boolean, scan: () -> Unit, vault: () -> Unit, 
     }
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Column(Modifier.safeDrawingPadding()) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
+            Column(Modifier.weight(1f).verticalScroll(scroll).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Header(if (paused) "Paused" else "Bound")
                 Hero("Control ", "panel")

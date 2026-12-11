@@ -124,5 +124,13 @@ internal class Storyboard(timeline: RecordingTimeline) {
         private const val BACK_MS = 300L
 
         fun clock(ms: Long): String = String.format(Locale.ROOT, "%d:%02d", ms / 60_000, ms / 1_000 % 60)
+
+        /**
+         * How far playback moves for one display frame [frameNanos] long. A longer gap, as when the app was
+         * in the background, counts as [MAX_FRAME_MS], so playback resumes where it was rather than skipping ahead.
+         */
+        fun advance(frameNanos: Long, speed: Float): Double = (frameNanos / 1_000_000.0).coerceIn(0.0, MAX_FRAME_MS) * speed
+
+        private const val MAX_FRAME_MS = 100.0
     }
 }

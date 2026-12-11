@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.withSave
 import com.fullselfbrowsing.phone.R
 import com.fullselfbrowsing.phone.indicator.FeedbackPainter
 import com.fullselfbrowsing.phone.record.RecordedFrame
@@ -88,7 +89,7 @@ internal fun RecordingPlayer(sessionId: String, back: () -> Unit) {
         while (true) {
             val frame = withFrameNanos { it }
             if (position.longValue != shown) exact = position.longValue.toDouble()
-            exact += (frame - last) / 1_000_000.0 * speed
+            exact += Storyboard.advance(frame - last, speed)
             last = frame
             shown = exact.toLong().coerceAtMost(board.durationMs)
             position.longValue = shown
@@ -241,17 +242,20 @@ private fun ColumnScope.Stage(
                 val scale = area.width / source.width
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
-                    native.save()
-                    native.translate(area.left, area.top)
-                    native.scale(scale, scale)
-                    native.clipRect(0f, 0f, source.width, source.height)
-                    painter.edge(native, source.width.toInt(), source.height.toInt(), record.density, state.acting, state.beadPhase)
-                    val action = record.actions.getOrNull(state.action)
-                    if (action != null && action.marked && state.markAgeMs >= 0) {
-                        painter.mark(native, record.density, state.markAgeMs, animate, state.acting, targets[state.action],
-                            action.x.toFloat(), action.y.toFloat(), action.tapped, look.highlights, look.ripples)
+                    native.withSave {
+                        translate(area.left, area.top)
+                        scale(scale, scale)
+                        clipRect(0f, 0f, source.width, source.height)
+                        // As live: the edge glow is part of the action highlights and follows that setting.
+                        if (look.highlights) {
+                            painter.edge(this, source.width.toInt(), source.height.toInt(), record.density, state.acting, state.beadPhase)
+                        }
+                        val action = record.actions.getOrNull(state.action)
+                        if (action != null && action.marked && state.markAgeMs >= 0) {
+                            painter.mark(this, record.density, state.markAgeMs, animate, state.acting, targets[state.action],
+                                action.x.toFloat(), action.y.toFloat(), action.tapped, look.highlights, look.ripples)
+                        }
                     }
-                    native.restore()
                 }
             }
         }

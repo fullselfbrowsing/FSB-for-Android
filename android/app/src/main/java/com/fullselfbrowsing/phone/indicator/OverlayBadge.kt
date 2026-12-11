@@ -14,6 +14,7 @@ import com.fullselfbrowsing.phone.R
 import android.widget.*
 import com.fullselfbrowsing.phone.PhoneAccessibilityService
 import com.fullselfbrowsing.phone.shell.FsbTokens
+import androidx.core.graphics.withTranslation
 import com.fullselfbrowsing.phone.shell.HandsetState
 import com.fullselfbrowsing.phone.shell.PhoneAppearance
 import kotlin.math.roundToInt
@@ -228,10 +229,9 @@ private class FeedbackView(context: Context) : View(context) {
             if (settings.highlights) painter.edge(canvas, width, height, density, active, phase)
             if (age < FeedbackPainter.MARK_MS) {
                 getLocationOnScreen(origin)
-                canvas.save()
-                canvas.translate(-origin[0].toFloat(), -origin[1].toFloat())
-                painter.mark(canvas, density, age, animate, active, target, x, y, tap, settings.highlights, settings.ripples)
-                canvas.restore()
+                canvas.withTranslation(-origin[0].toFloat(), -origin[1].toFloat()) {
+                    painter.mark(this, density, age, animate, active, target, x, y, tap, settings.highlights, settings.ripples)
+                }
             }
         }
         if (animate && (settings.highlights || age < FeedbackPainter.MARK_MS)) postInvalidateOnAnimation()
