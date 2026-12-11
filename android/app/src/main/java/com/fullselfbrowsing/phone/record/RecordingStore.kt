@@ -57,22 +57,29 @@ internal class RecordingStore(
 
     /**
      * Removes recordings with no journal row, unfinished ones, and ones past the age limit, then the
-     * oldest until the size and count limits hold. The recording in progress is never removed.
+     * oldest until the size and count limits hold. Recordings in [protect] are still being made and are
+     * never removed, though they count towards the limits.
      */
     @Synchronized
-    fun sweep(keep: Set<String>, active: String? = null) {
+    fun sweep(keep: Set<String>, protect: Set<String> = emptySet()) {
         val time = now()
         val kept = ArrayList<File>()
+        var protectedBytes = 0L
+        var protectedCount = 0
         for (dir in root.listFiles().orEmpty()) {
-            if (!dir.isDirectory || !SESSION_ID.matches(dir.name) || dir.name == active) continue
+            if (!dir.isDirectory || !SESSION_ID.matches(dir.name)) continue
+            if (dir.name in protect) {
+                protectedBytes += files(dir).sumOf(File::length)
+                protectedCount += 1
+                continue
+            }
             val timeline = File(dir, TIMELINE)
             if (dir.name !in keep || !timeline.isFile || time - timeline.lastModified() > maxAgeMs) dir.deleteRecursively()
             else kept.add(dir)
         }
         kept.sortBy { File(it, TIMELINE).lastModified() }
-        val activeBytes = active?.let(::dir)?.let { files(it).sumOf(File::length) } ?: 0L
-        var total = activeBytes + kept.sumOf { files(it).sumOf(File::length) }
-        var count = kept.size + if (active != null) 1 else 0
+        var total = protectedBytes + kept.sumOf { files(it).sumOf(File::length) }
+        var count = protectedCount + kept.size
         for (dir in kept) {
             if (total <= maxTotalBytes && count <= maxRecordings) break
             total -= files(dir).sumOf(File::length)

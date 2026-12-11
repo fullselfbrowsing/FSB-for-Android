@@ -100,12 +100,13 @@ class RecordingStoreTest {
         assertEquals(listOf(ids[0], ids[1]), root().list()!!.sorted())
     }
 
-    @Test fun sweepNeverRemovesTheRecordingInProgress() {
-        val store = store(count = 1)
-        record(store, ids[0], savedAt = time - 100)
-        store.writer(ids[1])!!.add(byteArrayOf(1))
-        store.sweep(keep = emptySet(), active = ids[1])
-        assertEquals(listOf(ids[1]), root().list()!!.sorted())
+    @Test fun sweepNeverRemovesARecordingStillBeingMadeButCountsIt() {
+        val store = store(count = 2)
+        record(store, ids[0], savedAt = time - 200)
+        record(store, ids[1], savedAt = time - 100)
+        store.writer(ids[2])!!.add(byteArrayOf(1))
+        store.sweep(keep = setOf(ids[0], ids[1]), protect = setOf(ids[2]))
+        assertEquals(listOf(ids[1], ids[2]), root().list()!!.sorted())
     }
 
     @Test fun deleteRemovesOneRecording() {
