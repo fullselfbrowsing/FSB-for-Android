@@ -21,7 +21,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - [x] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only (completed 2026-12-02)
 - [x] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release (completed 2026-12-02)
 - [x] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying (completed 2026-12-02)
-- [ ] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory
+- [x] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory (completed 2026-12-11)
 - [ ] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind
 - [ ] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision
 
@@ -155,7 +155,14 @@ This is the safety-rail release. TOOL-A16, TOOL-A17, and TOOL-A18 are mapped to 
   4. OAuth tokens not issued for this server are rejected, sessions are not authentication, and the phone's device credential is not the client's MCP access token.
   5. The manifest forbids dataSync; if a phone or Fly credential is absent the gap is logged, and this run does not fly deploy.
 
-**Plans**: TBD
+**Plans:** 6/6 plans complete
+
+- [x] 04-01-PLAN.md
+- [x] 04-02-PLAN.md
+- [x] 04-03-PLAN.md
+- [x] 04-04-PLAN.md
+- [x] 04-05-PLAN.md
+- [x] 04-06-PLAN.md
 **UI hint**: yes
 **Research:** yes — OAuth 2.1 on the existing Express 4 process, both wire shapes, the idempotency handle, and the Fly mount. Do not research a new Fly app.
 
@@ -175,7 +182,10 @@ TS-CONSENT stays mapped to Phase 3. This phase names the remote agent on that sa
   4. refresh-poll is not implemented and not advertised, and memory is keyed by package; the web catalog is not copied in as phone capabilities.
   5. Phase 3 masking, datamark, and confirmation freeze still pass; this phase does not weaken them.
 
-**Plans**: TBD
+**Plans:** 2/2 plans complete
+
+- [x] 05-01-PLAN.md
+- [x] 05-02-PLAN.md
 **UI hint**: yes
 **Research:** skip — Keystore plus BiometricPrompt, and the existing condition engine. Planning picks the dozen guide packages. Do not drop that row.
 
@@ -224,13 +234,13 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
 
 | Phase | Count | Closes |
 |-------|------:|--------|
-| 1. Measurement spike | 1 | RD-SPIKE |
-| 2. Hub seam | 7 | TS-BRIDGE, TS-LAN, TS-SDK-PIN, TS-REPO, TS-QUEUE-OWNERSHIP, TS-TOOL-SURFACE, TS-DEFECTS |
-| 3. Nearby phone | 77 | Nearby contract, safety rails, RD-DESIGN, TOOL-D01-D21, TOOL-D23-D25, TOOL-D33-D34, TOOL-A01-A15, TOOL-H01-H10 |
-| 4. Remote phone | 14 | Remote relay, TOOL-A16, TOOL-A17, TOOL-A18 |
-| 5. Vault, triggers, memory | 14 | RD-VAULT, RD-TRIGGERS, RD-MEMORY, TOOL-A19-A26, TOOL-D22, TOOL-D31, TOOL-D32 |
-| 6. Capabilities, replay, classifier | 11 | RD-CATALOG, RD-REPLAY, RD-CLASSIFIER, RD-DATAMARK, TOOL-A27, TOOL-A28, TOOL-D26-D30 |
-| 7. Distribution record | 5 | RD-RELEASE, RD-ADB-DEFAULT, RD-LIMITED, RD-PILOT-NOTE, RD-PLAY-DECISION |
+| 1. Measurement spike | 1/1 | Complete | 2026-12-02 |
+| 2. Hub seam | 3/3 | Complete | 2026-12-02 |
+| 3. Nearby phone | 9/9 | Complete | 2026-12-02 |
+| 4. Remote phone | 6/6 | Complete | 2026-12-02 |
+| 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
+| 6. Capabilities, replay, classifier | 0/TBD | Not started | - |
+| 7. Distribution record | 0/TBD | Not started | - |
 
 Split work, not a second mapping: TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 
@@ -241,10 +251,10 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Measurement spike | 0/1 | Planned | - |
-| 2. Hub seam | 0/3 | Not started | - |
-| 3. Nearby phone | 0/9 | Planned | - |
-| 4. Remote phone | 0/TBD | Not started | - |
-| 5. Vault, triggers, memory | 0/TBD | Not started | - |
+| 1. Measurement spike | 1/1 | Complete | 2026-12-02 |
+| 2. Hub seam | 3/3 | Complete | 2026-12-02 |
+| 3. Nearby phone | 9/9 | Complete | 2026-12-02 |
+| 4. Remote phone | 6/6 | Complete | 2026-12-02 |
+| 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 0/TBD | Not started | - |
 | 7. Distribution record | 0/TBD | Not started | - |

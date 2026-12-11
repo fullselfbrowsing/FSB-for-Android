@@ -78,9 +78,9 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **RD-DASHBOARD**: A connected-agents page lists bindings and can revoke one. When that surface exists, it can also show the pairing QR.
 - [x] **RD-DIRECTORY**: server.json has a remotes[] entry and tool annotations sufficient for a later directory submission. Acceptance by Anthropic is not an exit criterion.
 - [x] **RD-DUMBPIPE-DOC**: The dumb-pipe alternative is a short document. It is not implemented.
-- [ ] **RD-VAULT**: list_credentials, fill_credential, list_payment_methods, and use_payment_method use Android Keystore and biometric unlock. The model sees ids and masked metadata only. Raw secrets never cross the socket.
-- [ ] **RD-TRIGGERS**: trigger, stop_trigger, get_trigger_status, and list_triggers run live-observe on the accessibility stream. refresh-poll is not implemented.
-- [ ] **RD-MEMORY**: search_memory, get_memory_stats, and get_site_guide are keyed by package. The store is 500 entries, 8 MB, keyword plus recency. Guides exist for a dozen apps chosen in planning.
+- [x] **RD-VAULT**: list_credentials, fill_credential, list_payment_methods, and use_payment_method use Android Keystore and biometric unlock. The model sees ids and masked metadata only. Raw secrets never cross the socket.
+- [x] **RD-TRIGGERS**: trigger, stop_trigger, get_trigger_status, and list_triggers run live-observe on the accessibility stream. refresh-poll is not implemented.
+- [x] **RD-MEMORY**: search_memory, get_memory_stats, and get_site_guide are keyed by package. The store is 500 entries, 8 MB, keyword plus recency. Guides exist for a dozen apps chosen in planning.
 - [ ] **RD-CATALOG**: search_capabilities and invoke_capability use the existing descriptor shape, backed by intents, deep links, app shortcuts, and RemoteInput. EXECUTE_APP_FUNCTIONS is not requested.
 - [ ] **RD-REPLAY**: Session read tools and a signed fsb-lattice-replay/v1 replay exist. Replay starts only after one on-phone approval card. Messaging text is not stored.
 - [ ] **RD-CLASSIFIER**: An injection classifier can flag a fixture screen, unbind the service, and explain. Unsure means self-disable. The model does not decide that a screen is safe.
@@ -113,7 +113,7 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TOOL-D19**: read_page returns the text walk of the active window after the same stability wait.
 - [x] **TOOL-D20**: get_text returns node text and content description, datamarked.
 - [x] **TOOL-D21**: get_attribute returns node properties and does not return a password value.
-- [ ] **TOOL-D22**: get_site_guide keeps its contract and is keyed by package.
+- [x] **TOOL-D22**: get_site_guide keeps its contract and is keyed by package.
 - [x] **TOOL-D23**: complete_task closes the recorder session.
 - [x] **TOOL-D24**: partial_task closes the recorder session.
 - [x] **TOOL-D25**: fail_task closes the recorder session.
@@ -122,8 +122,8 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [ ] **TOOL-D28**: get_session_replay returns the replay manifest.
 - [ ] **TOOL-D29**: replay_session runs only after one on-phone approval card.
 - [ ] **TOOL-D30**: get_logs returns logs without messaging-app message bodies.
-- [ ] **TOOL-D31**: search_memory searches package-keyed memory.
-- [ ] **TOOL-D32**: get_memory_stats returns the memory store stats.
+- [x] **TOOL-D31**: search_memory searches package-keyed memory.
+- [x] **TOOL-D32**: get_memory_stats returns the memory store stats.
 - [x] **TOOL-D33**: start_visual_session remains the existing TOOL_REMOVED stub.
 - [x] **TOOL-D34**: end_visual_session remains the existing TOOL_REMOVED stub.
 ### Adapted tools
@@ -146,14 +146,14 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TOOL-A16**: run_task starts an on-phone loop and returns a handle. It is hidden until the remote phase.
 - [x] **TOOL-A17**: stop_task stops that loop. It is hidden until the remote phase.
 - [x] **TOOL-A18**: get_task_status reports the handle. It is hidden until the remote phase.
-- [ ] **TOOL-A19**: trigger starts live-observe on TYPE_WINDOW_CONTENT_CHANGED, filtered to a locator.
-- [ ] **TOOL-A20**: stop_trigger stops a live-observe trigger.
-- [ ] **TOOL-A21**: get_trigger_status reports a trigger.
-- [ ] **TOOL-A22**: list_triggers lists live-observe triggers.
-- [ ] **TOOL-A23**: list_credentials returns ids and masked metadata only.
-- [ ] **TOOL-A24**: fill_credential unlocks the Keystore with biometrics and fills on the phone. The secret never crosses the socket.
-- [ ] **TOOL-A25**: list_payment_methods returns ids and masked metadata only.
-- [ ] **TOOL-A26**: use_payment_method requires the on-phone confirmation gate and fills on the phone.
+- [x] **TOOL-A19**: trigger starts live-observe on TYPE_WINDOW_CONTENT_CHANGED, filtered to a locator.
+- [x] **TOOL-A20**: stop_trigger stops a live-observe trigger.
+- [x] **TOOL-A21**: get_trigger_status reports a trigger.
+- [x] **TOOL-A22**: list_triggers lists live-observe triggers.
+- [x] **TOOL-A23**: list_credentials returns ids and masked metadata only.
+- [x] **TOOL-A24**: fill_credential unlocks the Keystore with biometrics and fills on the phone. The secret never crosses the socket.
+- [x] **TOOL-A25**: list_payment_methods returns ids and masked metadata only.
+- [x] **TOOL-A26**: use_payment_method requires the on-phone confirmation gate and fills on the phone.
 - [ ] **TOOL-A27**: search_capabilities searches the existing descriptor format, with service as a package.
 - [ ] **TOOL-A28**: invoke_capability executes an intent, deep link, app shortcut, or RemoteInput, and a RemoteInput reply hits the send gate.
 ### Hidden tools
@@ -258,9 +258,9 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | RD-DASHBOARD | Phase 4 | Complete |
 | RD-DIRECTORY | Phase 4 | Complete |
 | RD-DUMBPIPE-DOC | Phase 4 | Complete |
-| RD-VAULT | Phase 5 | Pending |
-| RD-TRIGGERS | Phase 5 | Pending |
-| RD-MEMORY | Phase 5 | Pending |
+| RD-VAULT | Phase 5 | Complete |
+| RD-TRIGGERS | Phase 5 | Complete |
+| RD-MEMORY | Phase 5 | Complete |
 | RD-CATALOG | Phase 6 | Pending |
 | RD-REPLAY | Phase 6 | Pending |
 | RD-CLASSIFIER | Phase 6 | Pending |
@@ -291,7 +291,7 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-D19 | Phase 3 | Complete |
 | TOOL-D20 | Phase 3 | Complete |
 | TOOL-D21 | Phase 3 | Complete |
-| TOOL-D22 | Phase 5 | Pending |
+| TOOL-D22 | Phase 5 | Complete |
 | TOOL-D23 | Phase 3 | Complete |
 | TOOL-D24 | Phase 3 | Complete |
 | TOOL-D25 | Phase 3 | Complete |
@@ -300,8 +300,8 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-D28 | Phase 6 | Pending |
 | TOOL-D29 | Phase 6 | Pending |
 | TOOL-D30 | Phase 6 | Pending |
-| TOOL-D31 | Phase 5 | Pending |
-| TOOL-D32 | Phase 5 | Pending |
+| TOOL-D31 | Phase 5 | Complete |
+| TOOL-D32 | Phase 5 | Complete |
 | TOOL-D33 | Phase 3 | Complete |
 | TOOL-D34 | Phase 3 | Complete |
 | TOOL-A01 | Phase 3 | Complete |
@@ -322,14 +322,14 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-A16 | Phase 4 | Complete |
 | TOOL-A17 | Phase 4 | Complete |
 | TOOL-A18 | Phase 4 | Complete |
-| TOOL-A19 | Phase 5 | Pending |
-| TOOL-A20 | Phase 5 | Pending |
-| TOOL-A21 | Phase 5 | Pending |
-| TOOL-A22 | Phase 5 | Pending |
-| TOOL-A23 | Phase 5 | Pending |
-| TOOL-A24 | Phase 5 | Pending |
-| TOOL-A25 | Phase 5 | Pending |
-| TOOL-A26 | Phase 5 | Pending |
+| TOOL-A19 | Phase 5 | Complete |
+| TOOL-A20 | Phase 5 | Complete |
+| TOOL-A21 | Phase 5 | Complete |
+| TOOL-A22 | Phase 5 | Complete |
+| TOOL-A23 | Phase 5 | Complete |
+| TOOL-A24 | Phase 5 | Complete |
+| TOOL-A25 | Phase 5 | Complete |
+| TOOL-A26 | Phase 5 | Complete |
 | TOOL-A27 | Phase 6 | Pending |
 | TOOL-A28 | Phase 6 | Pending |
 | TOOL-H01 | Phase 3 | Complete |
