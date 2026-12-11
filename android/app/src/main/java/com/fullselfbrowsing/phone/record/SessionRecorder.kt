@@ -10,7 +10,7 @@ class SessionRecorder(
     journalFile: File? = null,
 ) {
     val logSink = StringBuilder()
-    internal val journal = journalFile?.let { ReplayJournal(it, ReplaySeal.android()) }
+    internal val journal = journalFile?.let { SessionJournal(it) }
 
     fun record(packageName: String, actionSummary: String, messageBody: String? = null) {
         val known = secrets.snapshot()

@@ -60,7 +60,6 @@ class ConfirmationActivity : ComponentActivity() {
                 ConfirmationSheet(
                     packageName = ConfirmationGate.process.pendingPackage,
                     payment = ConfirmationGate.process.pendingTool == "use_payment_method",
-                    replay = ConfirmationGate.process.pendingTool == "replay_session",
                     details = ConfirmationGate.process.pendingDetails,
                     onConfirm = { answer(true) },
                     onStop = { service.stopAgent(); finish() },
@@ -96,7 +95,6 @@ class ConfirmationActivity : ComponentActivity() {
 private fun ConfirmationSheet(
     packageName: String?,
     payment: Boolean,
-    replay: Boolean,
     details: String?,
     onConfirm: () -> Unit,
     onStop: () -> Unit,
@@ -104,8 +102,8 @@ private fun ConfirmationSheet(
 ) {
     var armed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(700); armed = true }
-    val title = when { payment -> "Fill your card?"; replay -> "Replay recorded actions?"; details?.endsWith("?") == true -> details; else -> "Confirm this action?" }
-    val confirm = when { payment -> "Fill card"; replay -> "Replay"; details == "Send this message?" -> "Send"; else -> "Allow" }
+    val title = when { payment -> "Fill your card?"; details?.endsWith("?") == true -> details; else -> "Confirm this action?" }
+    val confirm = when { payment -> "Fill card"; details == "Send this message?" -> "Send"; else -> "Allow" }
     Box(Modifier.fillMaxSize().background(Color(0x2E14120E)).safeDrawingPadding().padding(12.dp),
         contentAlignment = if (appearance().bottom) Alignment.BottomCenter else Alignment.TopCenter) {
         Surface(Modifier.widthIn(max = 300.dp).fillMaxWidth(), shape = RoundedCornerShape(24.dp),
@@ -123,11 +121,11 @@ private fun ConfirmationSheet(
                 packageName?.let { Text(it, fontFamily = mono, color = Color(0xFF94A3B8)) }
                 details?.takeUnless { it == title }?.let { Text(it) }
                 if (payment) Text("FSB fills the saved number after biometric approval. You decide whether to pay.")
-                if (!payment && !replay && details == null) Text("The agent is waiting for your approval.")
+                if (!payment && details == null) Text("The agent is waiting for your approval.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onDismiss, Modifier.weight(1f).heightIn(min = 44.dp), shape = shape,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF242424), contentColor = Color.White)) {
-                        Text(if (replay) "Cancel" else "Decline")
+                        Text("Decline")
                     }
                     Button(onConfirm, Modifier.weight(1f).heightIn(min = 44.dp), enabled = armed, shape = shape,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF7A1A), contentColor = Color(0xFF0B0B0D),

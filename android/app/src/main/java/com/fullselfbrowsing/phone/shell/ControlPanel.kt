@@ -4,7 +4,6 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -37,7 +36,6 @@ internal fun StopButton(stop: () -> Unit) {
 internal fun ControlPanel(paused: Boolean, scan: () -> Unit, vault: () -> Unit, stop: () -> Unit, back: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf("Overview") }
     val context = LocalContext.current
-    val activity = LocalActivity.current
     val expiry = remember { TokenStore(context.filesDir).readExpiresAt() }
     val daysLeft = expiry?.let { ((it - System.currentTimeMillis()).coerceAtLeast(0) + 86_399_999) / 86_400_000 }
     val saved = appearance()
@@ -72,7 +70,7 @@ internal fun ControlPanel(paused: Boolean, scan: () -> Unit, vault: () -> Unit, 
                         StopButton(stop)
                     }
                     "Sessions" -> {
-                        Text("Recorded on this phone. Replays ask you first.")
+                        Text("Recorded on this phone.")
                         val rows = remember { PhoneAccessibilityService.active?.sessionRows().orEmpty() }
                         if (rows.isEmpty()) Panel { Text("No recorded sessions yet.") }
                         rows.forEach { row ->
@@ -82,9 +80,6 @@ internal fun ControlPanel(paused: Boolean, scan: () -> Unit, vault: () -> Unit, 
                                 if (row.packageName.isNotEmpty()) Text(row.packageName, fontFamily = mono, color = colors.onSurfaceVariant)
                                 val count = row.actionCount ?: 0
                                 Text("${row.status ?: "Recorded"} · $count ${if (count == 1) "action" else "actions"}", color = colors.onSurfaceVariant)
-                                Secondary("Review replay") {
-                                    if (activity?.moveTaskToBack(true) == true) PhoneAccessibilityService.active?.reviewRecording(row.id)
-                                }
                             }
                         }
                     }

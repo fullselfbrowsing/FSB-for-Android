@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.media.session.MediaSession
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
@@ -39,13 +38,11 @@ import com.fullselfbrowsing.phone.indicator.VolumeChord
 import com.fullselfbrowsing.phone.project.Fixture
 import com.fullselfbrowsing.phone.project.LiveTree
 import com.fullselfbrowsing.phone.project.Projector
-import com.fullselfbrowsing.phone.project.ReplayClick
 import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.project.WindowMapper
 import com.fullselfbrowsing.phone.record.PackageGuides
 import com.fullselfbrowsing.phone.record.PackageMemory
 import com.fullselfbrowsing.phone.record.RecordingTools
-import com.fullselfbrowsing.phone.record.ReplayStep
 import com.fullselfbrowsing.phone.record.SessionRecorder
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
@@ -56,9 +53,7 @@ import com.fullselfbrowsing.phone.safety.EffectClassifier
 import com.fullselfbrowsing.phone.safety.InjectionHook
 import com.fullselfbrowsing.phone.safety.HookResult
 import com.fullselfbrowsing.phone.safety.NoGoList
-import com.fullselfbrowsing.phone.safety.PasswordMask
 import com.fullselfbrowsing.phone.safety.PauseLatch
-import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import com.fullselfbrowsing.phone.safety.TypedSecrets
 import com.fullselfbrowsing.phone.shell.ConfirmationActivity
@@ -92,17 +87,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val projector = Projector(refs, secrets)
     private val recorder by lazy { SessionRecorder(secrets, File(filesDir, "phone-sessions.json")) }
     private val recording by lazy {
-        RecordingTools(
-            journal = checkNotNull(recorder.journal),
-            gate = supervisor.gate,
-            bridge = { bridge },
-            foreground = { foregroundInfo().packageName },
-            blocked = ::recordingBlocked,
-            paused = { pauseLatch.paused },
-            showGate = ::showGate,
-            perform = ::performReplayStep,
-            progress = badge::report,
-        )
+        RecordingTools(checkNotNull(recorder.journal), supervisor.gate, ::recordingBlocked)
     }
     private val memory by lazy { PackageMemory(File(filesDir, "package-memory.tsv")) }
     private val triggers = LiveTriggers(refs, secrets)
@@ -145,7 +130,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 vault.handle(raw) ?: capabilities.handle(raw) ?: recording.handle(raw) ?: dispatchObservation(raw)
             }
             client.privateSurfaceVisible = {
-                deviceUiVisible() || capabilities.busy || recording.busy || approvedAction != null
+                deviceUiVisible() || capabilities.busy || approvedAction != null
             }
             client.screenGuard = { screenRefusal(readWindows()) }
             client.onPairFailed = {
@@ -179,7 +164,6 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (supervisor.gate.promptId != null) supervisor.gate.resolve(false)
                 vault.disconnect()
                 capabilities.disconnect()
-                recording.cancel()
                 recorder.close("partial_task")
                 memory.finish(null, "partial")
                 changedPackages.clear()
@@ -280,7 +264,6 @@ class PhoneAccessibilityService : AccessibilityService() {
             ConfirmationActivity.finishIfShowing()
             if (vault.resolvePayment(approved)) return@resolved
             if (capabilities.resolveApproval(approved)) return@resolved
-            if (recording.resolve(approved)) return@resolved
             val pending = pendingAction ?: return@resolved
             pendingAction = null
             val id = EnvelopeCodec.field(pending.raw, "id") ?: return@resolved
@@ -357,21 +340,6 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
     }
 
-    internal fun reviewRecording(id: String) {
-        val generation = bridge.connectionGeneration
-        val deadline = SystemClock.elapsedRealtime() + 1500
-        val main = Handler(Looper.getMainLooper())
-        fun review() {
-            if (active !== this || supervisor.selfDisabled || bridge.dropped || bridge.connectionGeneration != generation) return
-            if (ConsentActivity.showing && SystemClock.elapsedRealtime() < deadline) {
-                main.postDelayed(::review, 50)
-                return
-            }
-            val result = bridge.withSession(generation) { recording.reviewFromPhone(id) }
-            if (result?.hold != true) Toast.makeText(this, "Replay is unavailable. Resume the agent and try again.", Toast.LENGTH_LONG).show()
-        }
-        main.post(::review)
-    }
     internal fun sessionRows() = recorder.journal?.summaries().orEmpty()
 
     fun beginPair(
@@ -454,7 +422,6 @@ class PhoneAccessibilityService : AccessibilityService() {
         observationThread.quitSafely()
         bridge.shutDown()
         vault.disconnect()
-        recording.cancel()
         recorder.close("partial_task")
         capabilities.disconnect()
         mediaSession?.release()
@@ -529,19 +496,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         val ref = EnvelopeCodec.field(raw, "ref")
         val pkg = liveTree.packageOf(ref) ?: foregroundInfo().packageName
         val label = liveTree.mask(ref)?.let { listOf(it.text, it.hint, it.contentDescription).joinToString(" ") }
-        var resource: String? = null
-        if (tool == "click" && ref != null) {
-            liveTree.perform(ref) { node ->
-                resource = node.viewIdResourceName?.takeIf { secrets.redactVault(it) == it }
-                true
-            }
-        }
         val result = executor.execute(raw, onDispatched = { dispatched ->
             if (dispatched.success && !supervisor.selfDisabled) {
                 memory.observed(pkg, dispatched.tool)
                 val launchPackage = EnvelopeCodec.field(raw, "url")?.takeIf { it.startsWith("app://") }
                     ?.removePrefix("app://")?.substringBefore('/')
-                if (PhoneAppearance.read(this).recording) recorder.journal?.record(pkg, dispatched.tool, resource, EffectClassifier.classify(label, dispatched.tool), launchPackage)
+                if (PhoneAppearance.read(this).recording) recorder.journal?.record(pkg, dispatched.tool, EffectClassifier.classify(label, dispatched.tool), launchPackage)
             }
         }) { operation ->
             bridge.withSession(generation) {
@@ -557,59 +517,12 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     internal fun recordManualStep(pkg: String, tool: String) {
-        if (PhoneAppearance.read(this).recording) recorder.journal?.record(pkg, tool, null, Effect.Unsure, null)
+        if (PhoneAppearance.read(this).recording) recorder.journal?.record(pkg, tool, Effect.Unsure, null)
     }
 
     private fun recordingBlocked(): Boolean =
         supervisor.selfDisabled || locked() || bridge.dropped || deviceUiVisible() ||
             NoGoList.refuses(foregroundInfo().packageName)
-
-    private fun performReplayStep(step: ReplayStep, allowed: () -> Boolean): Boolean {
-        if (NoGoList.refuses(step.packageName)) return false
-        val generation = bridge.connectionGeneration
-        val deadline = SystemClock.elapsedRealtime() + 1_500
-        while (SystemClock.elapsedRealtime() < deadline) {
-            if (!allowed()) return false
-            val foreground = foregroundInfo()
-            val inApp = foreground.packageName == step.packageName
-            val canLaunch = step.kind == "launch" && foreground.packageName != packageName
-            if (inApp || canLaunch) {
-                if (screenRefusal(readWindows()) != null || !allowed()) return false
-                when (step.kind) {
-                    "tap" -> {
-                        val resource = step.resourceId ?: return false
-                        val click = liveTree.replayClick(step.packageName, foreground.windowId, resource) { node, tap ->
-                            val label = listOf(node.text, node.hint, node.contentDescription, resource.replace('_', ' '))
-                                .joinToString(" ")
-                            bridge.withSession(generation) {
-                                allowed() && !PasswordMask.matchesOtp(node) &&
-                                    EffectClassifier.classify(label, "click") == Effect.Ordinary &&
-                                    supervisor.decide(PhoneAction(
-                                        "click", packageName = step.packageName, node = node, nodeLabel = label,
-                                        params = mapOf("locked" to locked(), "pairingLost" to bridge.dropped),
-                                    )).success && tap()
-                            } == true
-                        }
-                        if (click != ReplayClick.Missing) return click == ReplayClick.Clicked
-                    }
-                    "launch" -> return executeReplayAction("navigate", "app://${step.packageName}", generation, allowed)
-                    "back" -> return executeReplayAction("go_back", null, generation, allowed)
-                    else -> return false
-                }
-            }
-            Thread.sleep(50)
-        }
-        return false
-    }
-
-    private fun executeReplayAction(tool: String, url: String?, generation: Long, allowed: () -> Boolean): Boolean {
-        val params = JSONObject().apply { url?.let { put("url", it) } }
-        val payload = JSONObject().put("tool", tool).put("params", params)
-        val raw = EnvelopeCodec.encode("replay-step", "mcp:execute-action", payload.toString())
-        return executor.execute(raw) { operation ->
-            bridge.withSession(generation) { if (allowed()) operation() else null }
-        }.success
-    }
 
     private fun dispatchPerception(raw: String): HandleResult {
         val type = EnvelopeCodec.field(raw, "type")
@@ -780,7 +693,6 @@ class PhoneAccessibilityService : AccessibilityService() {
         bridge.shutDown()
         vault.disconnect()
         capabilities.disconnect()
-        recording.cancel()
         badge.clearActing()
         badge.hide()
         KillSwitch.revoke(filesDir) { disableSelf() }

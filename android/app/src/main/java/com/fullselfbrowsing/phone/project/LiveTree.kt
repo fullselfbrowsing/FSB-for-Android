@@ -10,51 +10,12 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.fullselfbrowsing.phone.safety.MaskNode
 import com.fullselfbrowsing.phone.safety.PasswordMask
 
-internal enum class ReplayClick { Missing, Refused, Clicked }
-
 internal enum class VaultField { Password, Username, CardNumber }
 
 class LiveTree(
     private val service: AccessibilityService,
     private val refs: RefTable,
 ) {
-    internal fun replayClick(
-        app: String,
-        window: Int,
-        resourceId: String,
-        clickIfAllowed: (MaskNode, () -> Boolean) -> Boolean,
-    ): ReplayClick {
-        var result = ReplayClick.Missing
-        withRoots { root, windowId, windowType ->
-            if (windowId != window || windowType != AccessibilityWindowInfo.TYPE_APPLICATION) return@withRoots false
-            val matches = root.findAccessibilityNodeInfosByViewId(resourceId)
-            try {
-                if (matches.isEmpty()) return@withRoots true
-                result = ReplayClick.Refused
-                val node = matches.singleOrNull() ?: return@withRoots true
-                if (node.packageName?.toString() != app || node.isPassword ||
-                    (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
-                ) return@withRoots true
-                if (!node.isVisibleToUser || !node.isEnabled || !node.isClickable) {
-                    result = ReplayClick.Missing
-                    return@withRoots true
-                }
-                val label = MaskNode(
-                    text = node.text?.toString().orEmpty(),
-                    hint = node.hintText?.toString().orEmpty(),
-                    contentDescription = node.contentDescription?.toString().orEmpty(),
-                )
-                if (clickIfAllowed(label) { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }) {
-                    result = ReplayClick.Clicked
-                }
-                true
-            } finally {
-                matches.forEach { if (it !== root) it.recycle() }
-            }
-        }
-        return result
-    }
-
     internal fun vaultField(ref: String, app: String, window: Int, field: VaultField, value: String? = null): Boolean {
         val key = refs.keyFor(ref) ?: return false
         return withRoots { root, windowId, windowType ->

@@ -11,58 +11,37 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
 
-internal data class ReplayStep(
+internal data class SessionStep(
     val packageName: String,
     val kind: String,
     val summary: String,
-    val resourceId: String? = null,
 ) {
-    val automatic: Boolean get() = kind == "launch" || kind == "tap" || kind == "back"
-
     fun document(): JSONObject = JSONObject()
         .put("package", packageName)
         .put("kind", kind)
         .put("summary", DataMark.wrap(summary))
-        .put("replay", JSONObject().put("availability", if (automatic) "approval-once" else "needs-input"))
-        .apply { resourceId?.let { put("resourceId", it) } }
 }
 
 internal data class RecordedSessionSummary(
     val id: String, val recordedAt: Long, val status: String?, val packageName: String, val actionCount: Int?,
 )
 
-internal class ReplayJournal(
+/** What the agent did, as sanitized summaries. Nothing here can be executed again. */
+internal class SessionJournal(
     private val file: File,
-    private val seal: ReplaySeal,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private var records = read()
-    private val active = ArrayList<ReplayStep>()
+    private val active = ArrayList<SessionStep>()
 
     @Synchronized
-    fun record(pkg: String, tool: String, resourceId: String?, effect: Effect, launchPackage: String?) {
+    fun record(pkg: String, tool: String, effect: Effect, launchPackage: String?) {
         if (!PackageMemory.packagePattern.matches(pkg) || active.size >= MAX_STEPS) return
         if (active.size == MAX_STEPS - 1) {
-            active.add(ReplayStep(pkg, "manual", "Additional activity needs review"))
+            active.add(SessionStep(pkg, "manual", "More actions followed"))
             return
         }
-        val resource = resourceId?.takeIf { stableResource.matches(it) }
-        val step = when {
-            tool == "fill_credential" -> ReplayStep(pkg, "manual", "Filled saved login")
-            tool == "use_payment_method" -> ReplayStep(pkg, "manual", "Filled saved payment method")
-            tool == "invoke_capability" -> ReplayStep(pkg, "manual", "Invoked approved app capability")
-            effect == Effect.Send -> ReplayStep(pkg, "manual", "Tapped Send")
-            messaging(pkg) -> ReplayStep(pkg, "manual",
-                if (tool == "click") "Opened or changed a chat view" else "Interacted with a chat")
-            effect != Effect.Ordinary -> ReplayStep(pkg, "manual", "Performed an action requiring approval")
-            tool in textTools -> ReplayStep(pkg, "manual", "Entered text")
-            tool == "navigate" && launchPackage != null && PackageMemory.packagePattern.matches(launchPackage) ->
-                ReplayStep(launchPackage, "launch", "Opened app")
-            tool == "click" && resource != null -> ReplayStep(pkg, "tap", "Tapped control", resource)
-            tool == "back" || tool == "go_back" -> ReplayStep(pkg, "back", "Went back")
-            else -> ReplayStep(pkg, "manual", "Interacted with the app")
-        }
-        active.add(step)
+        active.add(describe(pkg, tool, effect, launchPackage))
     }
 
     @Synchronized
@@ -77,17 +56,7 @@ internal class ReplayJournal(
             .put("source", JSONObject().put("mode", "mcp-agent").put("device", "android"))
             .put("outcome", JSONObject().put("status", status))
             .put("steps", JSONArray(active.map { it.document() }))
-        val sealed = seal.sign(manifest)
-        val saved = JSONObject().put("manifest", manifest).apply {
-            if (sealed != null) {
-                put("signedPayload", sealed.payload)
-                put("signature", sealed.signature)
-                put("publicKey", sealed.publicKey)
-                put("signerKid", sealed.signerKid)
-                put("manifestHash", sealed.hash)
-            }
-        }
-        val next = (records + saved).takeLast(MAX_SESSIONS)
+        val next = (records + JSONObject().put("manifest", manifest)).takeLast(MAX_SESSIONS)
         if (persist(next)) records = next
         active.clear()
     }
@@ -106,8 +75,15 @@ internal class ReplayJournal(
         mapOf("sessionId" to it.id, "recordedAt" to it.recordedAt, "status" to it.status, "actionCount" to it.actionCount)
     }
 
+    /** Rows written before playback replaced the action replay carry replay fields. They are not sent on. */
     @Synchronized
-    fun detail(id: String): Map<String, Any?>? = find(id)?.optJSONObject("manifest")?.toWireMap()
+    fun detail(id: String): Map<String, Any?>? {
+        val manifest = find(id)?.optJSONObject("manifest")?.toWireMap() ?: return null
+        val steps = (manifest["steps"] as? List<*>)?.map { step ->
+            (step as? Map<*, *>)?.filterKeys { it != "replay" && it != "resourceId" } ?: step
+        }
+        return manifest + ("steps" to steps)
+    }
 
     @Synchronized
     fun logs(id: String?, limit: Int): List<Map<String, Any?>>? {
@@ -122,28 +98,6 @@ internal class ReplayJournal(
                 )
             }
         }.takeLast(limit.coerceIn(0, 200))
-    }
-
-    @Synchronized
-    fun signed(id: String): SignedSession? {
-        val record = find(id) ?: return null
-        val manifest = record.optJSONObject("manifest") ?: return null
-        val payload = record.optString("signedPayload")
-        val signature = record.optString("signature")
-        val hash = record.optString("manifestHash")
-        if (!seal.verify(manifest, payload, signature, hash, record.optString("publicKey"), record.optString("signerKid"))) {
-            return null
-        }
-        val steps = manifest.optJSONArray("steps").objects().map { step ->
-            ReplayStep(
-                step.getString("package"), step.getString("kind"), step.getString("summary"),
-                step.optString("resourceId").ifBlank { null },
-            )
-        }
-        return SignedSession(id, hash, steps, record.toWireMap() + mapOf(
-            "signatureAlgorithm" to "SHA256withECDSA",
-            "integrity" to "verified",
-        ))
     }
 
     private fun find(id: String): JSONObject? =
@@ -170,25 +124,34 @@ internal class ReplayJournal(
     }
 
     companion object {
-        const val KIND = "fsb-lattice-replay/v1"
+        const val KIND = "fsb-phone-session/v1"
         private const val MAX_SESSIONS = 30
         private const val MAX_STEPS = 40
         private const val MAX_BYTES = 3_000_000L
-        private val stableResource = Regex("[A-Za-z0-9_.]{1,160}:id/[A-Za-z_][A-Za-z0-9_]{0,99}")
         private val textTools = setOf("type", "type_text", "cdpInsertText", "clearInput", "insert_text")
         private val chatPackages = setOf("com.whatsapp", "org.telegram.messenger", "org.thoughtcrime.securesms", "com.slack", "com.discord")
 
         private fun messaging(pkg: String): Boolean =
             pkg.lowercase() in chatPackages || pkg.contains("messaging") || pkg.endsWith(".mms")
+
+        /** The wording never includes what was typed or the label of what was tapped. */
+        fun describe(pkg: String, tool: String, effect: Effect, launchPackage: String?): SessionStep = when {
+            tool == "fill_credential" -> SessionStep(pkg, "manual", "Filled saved login")
+            tool == "use_payment_method" -> SessionStep(pkg, "manual", "Filled saved payment method")
+            tool == "invoke_capability" -> SessionStep(pkg, "manual", "Invoked approved app capability")
+            effect == Effect.Send -> SessionStep(pkg, "manual", "Tapped Send")
+            messaging(pkg) -> SessionStep(pkg, "manual",
+                if (tool == "click") "Opened or changed a chat view" else "Interacted with a chat")
+            effect != Effect.Ordinary -> SessionStep(pkg, "manual", "Performed an action requiring approval")
+            tool in textTools -> SessionStep(pkg, "manual", "Entered text")
+            tool == "navigate" && launchPackage != null && PackageMemory.packagePattern.matches(launchPackage) ->
+                SessionStep(launchPackage, "launch", "Opened app")
+            tool == "click" -> SessionStep(pkg, "tap", "Tapped control")
+            tool == "back" || tool == "go_back" -> SessionStep(pkg, "back", "Went back")
+            else -> SessionStep(pkg, "manual", "Interacted with the app")
+        }
     }
 }
-
-internal data class SignedSession(
-    val id: String,
-    val hash: String,
-    val steps: List<ReplayStep>,
-    val wire: Map<String, Any?>,
-)
 
 private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)
