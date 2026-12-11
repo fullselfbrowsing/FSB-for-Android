@@ -58,7 +58,7 @@ export function isLocalPeer(address: string | undefined): boolean {
 
 // Tunnels, VM bridges, and container networks carry private addresses a phone
 // on the Wi-Fi cannot reach.
-const VIRTUAL_INTERFACE = /^(utun|tun|tap|wg|ppp|ipsec|tailscale|zt|docker|veth|br-|virbr|vmnet|vboxnet|bridge|awdl|llw|anpi)/i;
+const VIRTUAL_INTERFACE = /^(utun|tun|tap|wg|wireguard|ppp|ipsec|tailscale|zt|zerotier|docker|veth|br-|virbr|vmnet|vmware|vboxnet|virtualbox|hyper-v|bridge|awdl|llw|anpi)/i;
 
 export interface LanAddressSources {
   /** The source address the system would use for the default route, or null. */

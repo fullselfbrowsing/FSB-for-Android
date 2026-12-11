@@ -351,7 +351,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                 HandsetState.bound.value = true
                 badge.refresh()
                 refreshNotification()
-                client.openAuth(id, secret)
+                // A Wi-Fi binding with no fingerprint cannot be dialled. Only a fresh code repairs it.
+                if (client.openAuth(id, secret) == null) HandsetState.unreachable.value = true
             }
         }
     }

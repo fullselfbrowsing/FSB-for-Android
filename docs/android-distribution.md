@@ -34,7 +34,9 @@ Once the app is installed, the phone and the computer work without the cable whe
 3. On the phone, open FSB for Android and choose **Scan pairing QR**. The review screen names the computer's address on its Task line. Check that it is the address the terminal printed, then choose **Allow pairing**. The code expires after 60 seconds and works once.
 4. Unplug the cable.
 
-The connection is encrypted. The first time it runs, the server creates a key and a self-signed certificate in `~/.fsb/lan-identity.json`. The QR carries that certificate's SHA-256 fingerprint, and the phone connects only to a server that presents exactly that certificate, when it pairs and every time it reconnects. The listener accepts connections from private network addresses only. A device on the same network cannot pair without a fresh code from your terminal.
+The connection is encrypted. The first time it runs, the server creates a key and a self-signed certificate in `~/.fsb/lan-identity.json`. The QR carries that certificate's SHA-256 fingerprint, and the phone connects only to a server that presents exactly that certificate, when it pairs and every time it reconnects. The listener accepts connections from private network addresses only. A device on the same network cannot pair without a fresh code from your terminal, and a cable code is not accepted over Wi-Fi.
+
+Scan only a code from your own terminal. A Wi-Fi code decides which computer on the network drives the phone.
 
 Options:
 

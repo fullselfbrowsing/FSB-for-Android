@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
+import type { Socket } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { readBridgeAuthState } from './bridge-auth.js';
 import type { WebSocketBridge } from './bridge.js';
@@ -27,6 +28,10 @@ const MAX_WAITING_SOCKETS = 8;
 const MAX_FIRST_FRAME_BYTES = 4096;
 /** Far above any snapshot or JPEG a phone sends, far below the ws default of 100 MiB. */
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+/** One phone holds one socket. This bounds what strangers on the network can hold open. */
+const MAX_CONNECTIONS = 64;
+/** A TLS handshake and an upgrade request each take well under a second on a local network. */
+const HANDSHAKE_TIMEOUT_MS = 10_000;
 
 function isLoopbackHost(host: string): boolean {
   return host === '127.0.0.1' || host === 'localhost' || host === '::1';
@@ -38,6 +43,9 @@ export class LanListener {
   private wss: WebSocketServer | null = null;
   private allowPeer: (address: string | undefined) => boolean;
   private waiting = new Set<WebSocket>();
+  /** Every open TCP connection, including ones still in the TLS handshake. */
+  private connections = new Set<Socket>();
+  private secure = false;
 
   constructor(options: ListenerOptions = {}) {
     this.hub = options.hub ?? null;
@@ -58,12 +66,25 @@ export class LanListener {
       res.end('Not found');
     };
     const httpServer: Server = options.tls
-      ? createTlsServer({ key: options.tls.key, cert: options.tls.cert, minVersion: 'TLSv1.2' }, notFound)
+      ? createTlsServer({
+        key: options.tls.key,
+        cert: options.tls.cert,
+        minVersion: 'TLSv1.2',
+        handshakeTimeout: HANDSHAKE_TIMEOUT_MS,
+      }, notFound)
       : createServer(notFound);
+    httpServer.maxConnections = MAX_CONNECTIONS;
+    httpServer.headersTimeout = HANDSHAKE_TIMEOUT_MS;
+    this.secure = Boolean(options.tls);
     const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
     // Fires for the TCP socket, before any TLS handshake or HTTP parsing.
-    httpServer.on('connection', (socket) => {
-      if (!this.allowPeer(socket.remoteAddress)) socket.destroy();
+    httpServer.on('connection', (socket: Socket) => {
+      if (!this.allowPeer(socket.remoteAddress)) {
+        socket.destroy();
+        return;
+      }
+      this.connections.add(socket);
+      socket.once('close', () => this.connections.delete(socket));
     });
     httpServer.on('upgrade', (req, socket, head) => {
       if (!this.allowPeer(req.socket.remoteAddress)) {
@@ -110,7 +131,13 @@ export class LanListener {
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     }
     if (httpServer) {
-      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+        // A connection that never finished its handshake would otherwise hold
+        // the port until it timed out, and a waiting server could not take over.
+        for (const socket of this.connections) socket.destroy();
+        this.connections.clear();
+      });
     }
   }
 
@@ -131,12 +158,12 @@ export class LanListener {
     const onMessage = (data: Buffer | string): void => {
       if (!finish()) return;
       ws.off('message', onMessage);
-      const raw = typeof data === 'string' ? data : data.toString();
-      if (raw.length > MAX_FIRST_FRAME_BYTES) {
+      const size = typeof data === 'string' ? Buffer.byteLength(data) : data.length;
+      if (size > MAX_FIRST_FRAME_BYTES) {
         this._reject(ws);
         return;
       }
-      this._handleFirst(ws, raw);
+      this._handleFirst(ws, typeof data === 'string' ? data : data.toString());
     };
     const timer = setTimeout(() => {
       if (!finish()) return;
@@ -164,7 +191,13 @@ export class LanListener {
       ? payload as Record<string, unknown>
       : {};
     if (parsed?.type === 'device:pair' && typeof body.token === 'string') {
-      const result = consumePairingToken({ token: body.token, now: Date.now() });
+      const result = consumePairingToken({
+        token: body.token,
+        now: Date.now(),
+        // A cable code is for the loopback hub. Someone who saw it on a screen
+        // must not be able to redeem it from the network.
+        acceptDial: this.secure ? (dial) => dial.startsWith('wss://') : undefined,
+      });
       if (!result.ok || !this.hub) {
         this._reject(ws);
         return;

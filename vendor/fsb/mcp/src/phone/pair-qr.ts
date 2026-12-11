@@ -92,11 +92,17 @@ export function issuePairingToken(input: {
   return payload;
 }
 
-export function consumePairingToken(input: { token: string; now: number }): ConsumeResult {
+export function consumePairingToken(input: {
+  token: string;
+  now: number;
+  /** Refuses a token whose dial this transport does not serve. The token is left unspent. */
+  acceptDial?: (dial: string) => boolean;
+}): ConsumeResult {
   const tokens = loadTokens();
   const index = tokens.findIndex((entry) => entry.token === input.token);
   if (index === -1) return { ok: false };
   const entry = tokens[index];
+  if (input.acceptDial && !input.acceptDial(entry.dial)) return { ok: false };
   tokens.splice(index, 1);
   forgetLocalToken(entry.token);
   if (input.now > entry.exp) {

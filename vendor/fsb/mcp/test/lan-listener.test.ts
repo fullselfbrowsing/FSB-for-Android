@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
+import { connect as netConnect } from 'node:net';
 import { describe, test } from 'node:test';
 import type { TLSSocket } from 'node:tls';
 import WebSocket from 'ws';
@@ -258,13 +259,54 @@ describe('lan listener', { concurrency: false }, () => {
       },
     );
     assert.equal(listener.listeningPort(), 0);
+    await assert.rejects(
+      listener.start({ host: '192.168.1.23', port: 0 }),
+      (error: unknown) => (error as { code?: string }).code === 'LAN_TLS_REQUIRED',
+    );
+    assert.equal(listener.listeningPort(), 0);
+  });
+
+  test('a cable code is refused over the Wi-Fi listener and stays valid for the cable', async () => {
     const identity = loadOrCreateLanIdentity();
-    await listener.start({ host: '0.0.0.0', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const hub = new WebSocketBridge({ port: 0 });
+    const listener = new LanListener({ hub });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const cable = issuePairingToken({ now: Date.now(), dial: 'ws://127.0.0.1:7225' });
+    const stranger = pinnedClient(listener.listeningPort());
     try {
-      assert.ok(listener.listeningPort() > 0);
+      assert.equal(await onceOpen(stranger.ws), true);
+      const closed = new Promise<number>((resolve) => stranger.ws.once('close', (code) => resolve(code)));
+      stranger.ws.send(JSON.stringify({ type: 'device:pair', payload: { token: cable.token } }));
+      assert.equal(await closed, 1008);
+      assert.equal(stranger.frames.map(parsedFrame).some((frame) => frame?.type === 'device:paired'), false);
+      assert.equal(hub.hasAuthenticatedDevice(), false);
+      // The attempt did not spend the code. The phone on the cable can still use it.
+      const { consumePairingToken } = await import('../src/phone/pair-qr.js');
+      assert.equal(consumePairingToken({ token: cable.token, now: Date.now() }).ok, true);
     } finally {
+      stranger.ws.terminate();
       await listener.close();
     }
+  });
+
+  test('close returns while a stranger holds a connection that never finished its handshake', async () => {
+    const identity = loadOrCreateLanIdentity();
+    const hub = new WebSocketBridge({ port: 0 });
+    const listener = new LanListener({ hub });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const port = listener.listeningPort();
+    const idle = netConnect({ port, host: '127.0.0.1' });
+    const ended = new Promise<void>((resolve) => idle.once('close', () => resolve()));
+    idle.on('error', () => {
+      // A reset is one of the ways the server may end it.
+    });
+    await new Promise<void>((resolve) => idle.once('connect', () => resolve()));
+    await delay(50);
+    const started = Date.now();
+    await listener.close();
+    await ended;
+    assert.ok(Date.now() - started < 2_000);
+    assert.equal(listener.listeningPort(), 0);
   });
 
   test('a peer the filter refuses is dropped before any frame is read', async () => {

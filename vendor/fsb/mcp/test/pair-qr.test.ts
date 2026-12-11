@@ -299,6 +299,31 @@ describe('pair qr', { concurrency: false }, () => {
     assert.equal(await pickLanAddress({ defaultRoute: route(null), interfaces: () => [] }), null);
   });
 
+  test('virtual adapters are skipped under their Windows names too', async () => {
+    const interfaces = () => [
+      { name: 'vEthernet (WSL)', address: '172.28.16.1' },
+      { name: 'VMware Network Adapter VMnet8', address: '192.168.130.1' },
+      { name: 'VirtualBox Host-Only Network', address: '192.168.56.1' },
+      { name: 'ZeroTier One [abcdef]', address: '10.147.17.5' },
+      { name: 'WireGuard Tunnel', address: '10.9.0.2' },
+      { name: 'Wi-Fi', address: '192.168.1.23' },
+    ];
+    assert.deepEqual(await listLanAddresses({ defaultRoute: async () => null, interfaces }), ['192.168.1.23']);
+    assert.equal(await pickLanAddress({ defaultRoute: async () => '172.28.16.1', interfaces }), '192.168.1.23');
+  });
+
+  test('a token is spent only on a transport that serves its dial', () => {
+    const cable = issuePairingToken({ now: NOW, dial: 'ws://127.0.0.1:7225' });
+    const wifi = issuePairingToken({ now: NOW, dial: 'wss://192.168.1.23:7227', purpose: 'fsb-device-lan', fp: FINGERPRINT });
+    const overWifi = (dial: string): boolean => dial.startsWith('wss://');
+    // Refused, and left for the cable it was issued for.
+    assert.equal(consumePairingToken({ token: cable.token, now: NOW, acceptDial: overWifi }).ok, false);
+    assert.equal(storedTokens().some((entry) => entry.token === cable.token), true);
+    assert.equal(consumePairingToken({ token: cable.token, now: NOW }).ok, true);
+    assert.equal(consumePairingToken({ token: wifi.token, now: NOW, acceptDial: overWifi }).ok, true);
+    assert.equal(consumePairingToken({ token: wifi.token, now: NOW, acceptDial: overWifi }).ok, false);
+  });
+
   test('a caller-supplied host must be a private IPv4 address', async () => {
     const sources = { defaultRoute: async () => '192.168.1.23', interfaces: () => [] };
     assert.deepEqual(await resolveLanAddress(undefined, sources), { ok: true, address: '192.168.1.23' });
