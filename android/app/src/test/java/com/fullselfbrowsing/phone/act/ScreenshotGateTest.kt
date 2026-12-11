@@ -13,19 +13,19 @@ class ScreenshotGateTest {
     @Test fun theRecorderGivesWayInsideTheInterval() {
         val gate = gate()
         assertTrue(gate.tryAcquire())
-        time += 382
+        time = 10_532
         assertFalse(gate.tryAcquire())
-        time += 1
+        time = 10_533
         assertTrue(gate.tryAcquire())
     }
 
-    @Test fun theAgentWaitsOutTheRecordersStill() {
+    @Test fun theAgentWaitsOutTheRecordersStillAndItsQuietFrame() {
         val gate = gate()
         assertTrue(gate.tryAcquire())
         time += 100
         gate.acquire()
-        assertEquals(listOf(283L), slept)
-        assertEquals(10_383L, time)
+        assertEquals(listOf(433L), slept)
+        assertEquals(10_000L + ScreenshotGate.SEND_ALLOWANCE_MS + 383, time)
     }
 
     @Test fun theAgentDoesNotWaitWhenNothingWasTaken() {
@@ -63,20 +63,27 @@ class ScreenshotGateTest {
         assertTrue(gate.tryAcquire())
         gate.widen()
         assertEquals(1050L, gate.intervalMs)
-        time += 400
+        time = 10_400
         assertFalse(gate.tryAcquire())
-        time += 650
+        time = 10_000 + ScreenshotGate.SEND_ALLOWANCE_MS + 1050
         assertTrue(gate.tryAcquire())
         gate.widen()
         assertEquals(1050L, gate.intervalMs)
     }
 
-    @Test fun stampMovesTheWindowToWhenTheRequestWasSent() {
+    @Test fun aRequestSentLaterThanAllowedMovesTheWindow() {
         val gate = gate()
         assertTrue(gate.tryAcquire())
-        time += 120
+        time = 10_120
         gate.stamp()
-        time += 300
+        gate.acquire()
+        assertEquals(listOf(413L), slept)
+        slept.clear()
+        time = 20_000
+        assertTrue(gate.tryAcquire())
+        time = 20_200
+        gate.stamp()
+        time = 20_500
         assertFalse(gate.tryAcquire())
         gate.acquire()
         assertEquals(listOf(83L), slept)
@@ -87,9 +94,9 @@ class ScreenshotGateTest {
         assertTrue(gate.tryAcquire())
         gate.acquire()
         gate.stamp()
-        time += 383
+        time = 10_533 + 382
         assertFalse(gate.tryAcquire())
-        time += 383
+        time = 10_533 + 383
         assertTrue(gate.tryAcquire())
     }
 

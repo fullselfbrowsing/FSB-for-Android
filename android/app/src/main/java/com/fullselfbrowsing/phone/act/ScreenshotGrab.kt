@@ -38,15 +38,21 @@ object ScreenshotGrab {
 
     /**
      * The session recorder's capture. It gives way to the agent: inside the system's interval it takes nothing.
-     * [quietly] runs the request on the main thread with the live overlay cleared.
+     * [quietly] runs the request on the main thread with the live overlay cleared. [taken] is called as soon as
+     * the screen has been read, before the picture is encoded.
      */
-    internal fun still(service: AccessibilityService, quietly: ((resume: () -> Unit) -> Unit) -> Unit): StillResult {
+    internal fun still(
+        service: AccessibilityService,
+        quietly: ((resume: () -> Unit) -> Unit) -> Unit,
+        taken: () -> Unit = {},
+    ): StillResult {
         if (Looper.myLooper() == Looper.getMainLooper() || !gate.tryAcquire()) return StillResult.Skipped
         val pending = Pending()
         quietly { resume ->
             gate.stamp()
             send(service, direct) { shot ->
                 resume()
+                taken()
                 pending.deliver(shot)
             }
         }

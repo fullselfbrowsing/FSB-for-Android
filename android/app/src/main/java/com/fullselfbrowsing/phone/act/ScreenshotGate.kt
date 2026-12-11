@@ -14,13 +14,16 @@ internal class ScreenshotGate(
         private set
     private var last: Long? = null
 
-    /** The recorder's entry: takes the slot only when the interval has passed. */
+    /**
+     * The recorder's entry: takes the slot only when the interval has passed. Its request goes out a little
+     * later, once the overlay has cleared, so the slot is held from the latest time that can happen.
+     */
     @Synchronized
     fun tryAcquire(): Boolean {
         val time = now()
         val previous = last
         if (previous != null && time - previous < intervalMs) return false
-        last = time
+        last = time + SEND_ALLOWANCE_MS
         return true
     }
 
@@ -35,11 +38,12 @@ internal class ScreenshotGate(
         if (wait > 0) sleep(wait)
     }
 
-    /** For a request that is sent later than its slot was taken. */
+    /** The recorder's request went out now. Moves the window later when that is later than allowed for. */
     @Synchronized
     fun stamp() {
         val time = now()
-        if (last?.let { time > it } != false) last = time
+        val previous = last
+        if (previous == null || time > previous) last = time
     }
 
     /** The system refused a request this gate allowed, so its interval is longer than assumed. */
@@ -51,6 +55,8 @@ internal class ScreenshotGate(
     companion object {
         /** The gap between this clock and the system server's reading of the same request. */
         private const val MARGIN_MS = 50L
+        /** How long after taking its slot the recorder's request may go out: the quiet frame's fallback, with room. */
+        const val SEND_ALLOWANCE_MS = 150L
         const val WIDE_MS = 1000L + MARGIN_MS
 
         /** The platform allows one screenshot per 333 ms, and one per second on Android 11. */
