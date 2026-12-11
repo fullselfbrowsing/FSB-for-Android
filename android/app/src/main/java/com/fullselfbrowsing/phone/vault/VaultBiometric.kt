@@ -1,0 +1,34 @@
+package com.fullselfbrowsing.phone.vault
+
+import android.app.Activity
+import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
+import javax.crypto.Cipher
+
+internal fun authenticateVault(
+    activity: Activity,
+    title: String,
+    detail: String,
+    cipher: Cipher,
+    cancellation: CancellationSignal,
+    done: (Cipher?) -> Unit,
+) {
+    val prompt = BiometricPrompt.Builder(activity)
+        .setTitle(title)
+        .setSubtitle(detail)
+        .setAllowedAuthenticators(BIOMETRIC_STRONG)
+        .setConfirmationRequired(true)
+        .setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> done(null) }
+        .build()
+    prompt.authenticate(
+        BiometricPrompt.CryptoObject(cipher),
+        cancellation,
+        activity.mainExecutor,
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = done(null)
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
+                done(result.cryptoObject?.cipher)
+        },
+    )
+}

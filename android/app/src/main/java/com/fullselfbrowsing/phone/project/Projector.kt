@@ -29,7 +29,7 @@ class Projector(
             val stamped = node.copy(packageName = node.packageName.ifBlank { fixture.packageName })
             if (!WindowFilter.keep(stamped)) return
             if (stamped.scrollable) scroll = "scrollable"
-            if (stamped.focused) focused = stamped.resourceId.ifBlank { stamped.className }
+            if (stamped.focused) focused = secrets.redactVault(stamped.resourceId.ifBlank { stamped.className })
             if (isKeyboard(stamped)) {
                 keyboard = "visible"
                 return
@@ -53,11 +53,14 @@ class Projector(
         }
         refs.publish(kept)
         kept.forEach { walk(it) }
+        val app = secrets.redactVault(fixture.packageName)
+        val label = secrets.redactVault(fixture.appLabel)
+        val activity = secrets.redactVault(fixture.activity)
         val header = buildString {
-            append("# ").append(fixture.appLabel.ifBlank { fixture.packageName }).append('\n')
-            append("> App: ").append(fixture.packageName)
-            append(" (").append(fixture.appLabel).append(")")
-            append(" | Activity: ").append(fixture.activity)
+            append("# ").append(label.ifBlank { app }).append('\n')
+            append("> App: ").append(app)
+            append(" (").append(label).append(")")
+            append(" | Activity: ").append(activity)
             append(" | Scroll: ").append(scroll)
             append(" | Keyboard: ").append(keyboard)
             append(" | Viewport: ").append(fixture.viewport.ifBlank { "unknown" })
@@ -84,7 +87,7 @@ class Projector(
             tool = "get_page_snapshot",
             snapshot = DataMark.wrap(limited),
             elementCount = elements,
-            url = "app://${fixture.packageName}/${fixture.activity}",
+            url = "app://$app/$activity",
             tabId = fixture.windowId.toString(),
         )
     }

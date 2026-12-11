@@ -15,7 +15,7 @@ object EnvelopeCodec {
     }
 
     fun encode(id: String, type: String, payloadJson: String): String {
-        return """{"id":"$id","type":"$type","payload":$payloadJson}"""
+        return """{"id":"${escape(id)}","type":"${escape(type)}","payload":$payloadJson}"""
     }
 
     fun escape(value: String): String {
@@ -26,7 +26,8 @@ object EnvelopeCodec {
                     '"' -> append("\\\"")
                     '\n' -> append("\\n")
                     '\r' -> append("\\r")
-                    else -> append(ch)
+                    '\t' -> append("\\t")
+                    else -> if (ch.code < 32) append("\\u%04x".format(ch.code)) else append(ch)
                 }
             }
         }

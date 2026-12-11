@@ -2,15 +2,54 @@ package com.fullselfbrowsing.phone.project
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.fullselfbrowsing.phone.safety.MaskNode
 import com.fullselfbrowsing.phone.safety.PasswordMask
 
+internal enum class VaultField { Password, Username, CardNumber }
+
 class LiveTree(
     private val service: AccessibilityService,
     private val refs: RefTable,
 ) {
+    internal fun vaultField(ref: String, app: String, window: Int, field: VaultField, value: String? = null): Boolean {
+        val key = refs.keyFor(ref) ?: return false
+        return withRoots { root, windowId, windowType ->
+            if (windowId != window || windowType != AccessibilityWindowInfo.TYPE_APPLICATION) return@withRoots false
+            val node = find(root, windowId, windowType, key) ?: return@withRoots false
+            try {
+                if (node.packageName?.toString() != app || !node.isVisibleToUser || !node.isEnabled || !node.isEditable ||
+                    node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT } ||
+                    (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
+                ) return@withRoots false
+                val label = listOf(
+                    node.hintText,
+                    node.contentDescription,
+                    node.viewIdResourceName,
+                    if (node.isShowingHintText) node.text else null,
+                )
+                    .filterNotNull().joinToString(" ")
+                if (PasswordMask.matchesOtp(MaskNode(label))) return@withRoots false
+                val validField = when (field) {
+                    VaultField.Password -> node.isPassword &&
+                        (node.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_NUMBER
+                    VaultField.Username -> !node.isPassword && loginLabel.containsMatchIn(label)
+                    VaultField.CardNumber -> !node.isPassword && cardLabel.containsMatchIn(label)
+                }
+                if (!validField) return@withRoots false
+                if (value == null) return@withRoots true
+                val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
+                node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            } finally {
+                if (node !== root) node.recycle()
+            }
+        }
+    }
+
     fun perform(ref: String?, action: (AccessibilityNodeInfo) -> Boolean): Boolean {
         return withRoots { root, windowId, windowType ->
             val node = if (ref.isNullOrBlank()) {
@@ -242,5 +281,10 @@ class LiveTree(
         } finally {
             windows.forEach { window -> window.recycle() }
         }
+    }
+
+    private companion object {
+        val cardLabel = Regex("card[\\s_-]*(?:number|no\\b)|\\bcc[\\s_-]*number", RegexOption.IGNORE_CASE)
+        val loginLabel = Regex("user[\\s_-]*(?:name|id)|e[\\s_-]*mail|account|login", RegexOption.IGNORE_CASE)
     }
 }

@@ -1,6 +1,7 @@
 package com.fullselfbrowsing.phone.shell
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -25,6 +26,7 @@ import java.lang.ref.WeakReference
 class ConfirmationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         shown = WeakReference(this)
         enableEdgeToEdge()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -36,6 +38,8 @@ class ConfirmationActivity : ComponentActivity() {
         setContent {
             FsbProductTheme {
                 ConfirmationSheet(
+                    packageName = ConfirmationGate.process.pendingPackage,
+                    payment = ConfirmationGate.process.pendingTool == "use_payment_method",
                     onConfirm = {
                         ConfirmationGate.process.resolve(true)
                         finish()
@@ -64,16 +68,17 @@ class ConfirmationActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ConfirmationSheet(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun ConfirmationSheet(packageName: String?, payment: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars)
             .padding(24.dp),
     ) {
-        Text(text = "Confirm this action", color = FsbTokens.color(FsbTokens.productAccent))
+        Text(text = if (payment) "Fill a saved card" else "Confirm this action", color = FsbTokens.color(FsbTokens.productAccent))
         Spacer(modifier = Modifier.height(12.dp))
-        Text(text = "The agent is waiting. This button is not a tool the agent can call.")
+        Text(text = if (payment) "The agent wants to fill a card number in $packageName." else
+            "The agent is waiting. This button is not a tool the agent can call.")
         Spacer(modifier = Modifier.height(24.dp))
         Button(
             onClick = onConfirm,

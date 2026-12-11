@@ -38,9 +38,9 @@ object PasswordMask {
         val typed = secrets.contains(node.text)
         return maskBeforeAppend(
             MaskNode(
-                text = node.text,
-                hint = node.hint,
-                contentDescription = node.contentDescription,
+                text = secrets.redactVault(node.text),
+                hint = secrets.redactVault(node.hint),
+                contentDescription = secrets.redactVault(node.contentDescription),
                 password = node.password || digitBesideCode || typed,
             ),
         )

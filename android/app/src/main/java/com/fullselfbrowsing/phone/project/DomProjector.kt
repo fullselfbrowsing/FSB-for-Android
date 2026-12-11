@@ -20,7 +20,7 @@ object DomProjector {
         }
         val body = limited.joinToString(",") { node ->
             val masked = PasswordMask.maskNode(node, secrets, otpContext || PasswordMask.looksLikeCode(node.text) && otpContext)
-            """{"elementId":"${json(node.resourceId)}","type":"node","text":"${json(masked.text)}","position":"0,0","interactionState":"enabled","accessibilityName":"${json(masked.contentDescription)}","implicitRole":"text","selectors":[]}"""
+            """{"elementId":"${json(secrets.redactVault(node.resourceId))}","type":"node","text":"${json(masked.text)}","position":"0,0","interactionState":"enabled","accessibilityName":"${json(masked.contentDescription)}","implicitRole":"text","selectors":[]}"""
         }
         return DataMark.wrap("[$body]")
     }

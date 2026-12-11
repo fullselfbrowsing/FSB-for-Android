@@ -1,0 +1,274 @@
+package com.fullselfbrowsing.phone.vault
+
+import android.app.Activity
+import android.content.Intent
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.fullselfbrowsing.phone.PhoneAccessibilityService
+import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
+import com.fullselfbrowsing.phone.bridge.HandleResult
+import com.fullselfbrowsing.phone.project.LiveTree
+import com.fullselfbrowsing.phone.project.VaultField
+import com.fullselfbrowsing.phone.project.WindowFilter
+import com.fullselfbrowsing.phone.safety.NoGoList
+import com.fullselfbrowsing.phone.safety.PhoneAction
+import com.fullselfbrowsing.phone.shell.VaultActivity
+import org.json.JSONObject
+import javax.crypto.Cipher
+
+internal data class VaultForeground(val app: String, val window: Int)
+
+internal class VaultController(
+    private val service: PhoneAccessibilityService,
+    private val tree: LiveTree,
+    private val foreground: () -> VaultForeground,
+    private val locked: () -> Boolean,
+    private val showGate: () -> Unit,
+) {
+    private val vault = PhoneVault(service)
+    private val main = Handler(Looper.getMainLooper())
+    private val gate get() = service.supervisor.gate
+    @Volatile private var pending: Fill? = null
+    @Volatile var containsFilledSecrets = false
+        private set
+
+    val busy: Boolean get() = pending != null
+
+    fun handle(raw: String): HandleResult? {
+        val type = EnvelopeCodec.field(raw, "type") ?: return null
+        val kind = when (type) {
+            "mcp:list-credentials", "mcp:fill-credential" -> VaultKind.Login
+            "mcp:list-payments", "mcp:use-payment-method" -> VaultKind.Card
+            else -> return null
+        }
+        val target = foreground()
+        if (blocked(target)) return failure("vault_unavailable")
+        val choices = vault.entries(target.app, kind)
+        if (choices.isEmpty()) return failure("vault_empty")
+        if (type.startsWith("mcp:list-")) {
+            val key = if (kind == VaultKind.Login) "credentials" else "paymentMethods"
+            return HandleResult(true, null, mapOf(key to choices.map(VaultEntry::metadata)))
+        }
+        val frame = runCatching { JSONObject(raw) }.getOrNull() ?: return failure("invalid_arguments")
+        if (frame.optString("type") != type) return failure("invalid_arguments")
+        val args = frame.optJSONObject("payload") ?: return failure("invalid_arguments")
+        val input = VaultFillInput.parse(args, kind) ?: return failure("invalid_arguments")
+        val entry = choices.find { it.id == input.entryId } ?: return failure("vault_entry_unavailable")
+        val replyId = frame.optString("id").takeIf { it.length in 1..128 } ?: return failure("invalid_arguments")
+        val fill = Fill(
+            replyId,
+            entry,
+            target,
+            input,
+            service.bridge.connectionGeneration,
+            SystemClock.elapsedRealtime() + FILL_TIMEOUT_MS,
+        )
+        synchronized(this) {
+            if (pending != null) return failure("confirmation_pending")
+            pending = fill
+        }
+        main.post { begin(fill) }
+        return HandleResult(false, null, hold = true)
+    }
+
+    private fun begin(fill: Fill) {
+        if (!live(fill)) return finish(fill, "vault_unavailable")
+        if (foreground() != fill.target) return finish(fill, "manual_entry_required")
+        val decision = service.supervisor.decide(PhoneAction(
+            tool = "vault_fill",
+            packageName = fill.target.app,
+            params = mapOf("locked" to locked(), "pairingLost" to service.bridge.dropped),
+        ))
+        if (!decision.success) return finish(fill, decision.code)
+        if (!checkFields(fill)) return finish(fill, "manual_entry_required")
+        main.postDelayed({ finish(fill, "vault_timed_out") }, (fill.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        if (fill.entry.kind == VaultKind.Card) {
+            fill.waitingForApproval = true
+            gate.open("use_payment_method", fill.target.app, fill.input.ref)
+            try {
+                showGate()
+            } catch (_: RuntimeException) {
+                finish(fill, "vault_approval_unavailable")
+            }
+        } else {
+            showBiometrics(fill)
+        }
+    }
+
+    fun resolvePayment(approved: Boolean): Boolean {
+        val fill = pending?.takeIf { it.waitingForApproval } ?: return false
+        fill.waitingForApproval = false
+        if (approved && gate.consumeApproval("use_payment_method", fill.target.app, fill.input.ref) && live(fill)) {
+            showBiometrics(fill)
+        } else {
+            finish(fill, "vault_approval_denied")
+        }
+        return true
+    }
+
+    private fun showBiometrics(fill: Fill) {
+        val launch = Intent(service, VaultActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(VaultActivity.AUTH_ID, fill.replyId)
+        try {
+            service.startActivity(launch)
+        } catch (_: RuntimeException) {
+            finish(fill, "vault_approval_unavailable")
+        }
+    }
+
+    fun authenticate(id: String, activity: Activity, close: () -> Unit) {
+        val fill = pending?.takeIf { it.replyId == id && live(it) && !it.waitingForApproval }
+        if (fill == null || fill.startedBiometrics) {
+            close()
+            return
+        }
+        fill.startedBiometrics = true
+        val title = if (fill.entry.kind == VaultKind.Login) "Fill saved login" else "Fill saved card"
+        try {
+            val cipher = vault.decryptOperation(fill.entry)
+            authenticateVault(activity, title, "${fill.entry.app}  ${fill.entry.masked}", cipher, fill.cancel) { authenticated ->
+                if (pending !== fill) {
+                    close()
+                    return@authenticateVault
+                }
+                fill.finishedBiometrics = true
+                close()
+                if (authenticated == null) {
+                    finish(fill, "vault_not_unlocked")
+                } else {
+                    awaitForeground(fill, authenticated, SystemClock.elapsedRealtime() + FOREGROUND_TIMEOUT_MS)
+                }
+            }
+        } catch (_: Exception) {
+            close()
+            finish(fill, "vault_not_unlocked")
+        }
+    }
+
+    fun activityClosed(id: String) {
+        pending?.takeIf { it.replyId == id && !it.finishedBiometrics }?.let { finish(it, "vault_not_unlocked") }
+    }
+
+    fun disconnect() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            pending?.let { finish(it, "device_disconnected") }
+        } else {
+            main.post { pending?.takeUnless(::live)?.let { finish(it, "device_disconnected") } }
+        }
+    }
+
+    private fun awaitForeground(fill: Fill, cipher: Cipher, returnBy: Long) {
+        if (!live(fill)) return finish(fill, "vault_unavailable")
+        val current = foreground()
+        if (current == fill.target) {
+            return apply(fill, cipher)
+        }
+        if (SystemClock.elapsedRealtime() >= returnBy) return finish(fill, "manual_entry_required")
+        main.postDelayed({ awaitForeground(fill, cipher, returnBy) }, 50)
+    }
+
+    private fun apply(fill: Fill, cipher: Cipher) {
+        if (!checkFields(fill)) return finish(fill, "manual_entry_required")
+        val success = runCatching {
+            vault.use(fill.entry, cipher) { username, value ->
+                if (!live(fill) || foreground() != fill.target) return@use false
+                containsFilledSecrets = true
+                val kind = if (fill.entry.kind == VaultKind.Login) VaultField.Password else VaultField.CardNumber
+                service.secrets.rememberVaultValue(value, digits = kind == VaultField.CardNumber)
+                val userRef = fill.input.usernameRef
+                if (userRef != null) {
+                    service.secrets.rememberVaultValue(username)
+                    if (!write(fill, userRef, VaultField.Username, username)) return@use false
+                }
+                write(fill, fill.input.ref, kind, value)
+            }
+        }.getOrDefault(false)
+        finish(fill, if (success) null else "manual_entry_required")
+    }
+
+    private fun checkFields(fill: Fill): Boolean {
+        val kind = if (fill.entry.kind == VaultKind.Login) VaultField.Password else VaultField.CardNumber
+        val target = fill.target
+        if (!tree.vaultField(fill.input.ref, target.app, target.window, kind)) return false
+        val user = fill.input.usernameRef ?: return true
+        return tree.vaultField(user, target.app, target.window, VaultField.Username)
+    }
+
+    private fun write(fill: Fill, ref: String, kind: VaultField, value: String): Boolean =
+        live(fill) && foreground() == fill.target &&
+            tree.vaultField(ref, fill.target.app, fill.target.window, kind, value)
+
+    private fun live(fill: Fill): Boolean =
+        pending === fill && SystemClock.elapsedRealtime() < fill.deadline &&
+            service.bridge.connectionGeneration == fill.generation && !service.bridge.dropped &&
+            !service.supervisor.selfDisabled && !service.pauseLatch.paused && !locked()
+
+    private fun blocked(target: VaultForeground): Boolean =
+        target.app == WindowFilter.OWN_PACKAGE || NoGoList.refuses(target.app) ||
+            locked() || service.bridge.dropped || service.supervisor.selfDisabled
+
+    private fun finish(fill: Fill, error: String?) {
+        synchronized(this) {
+            if (pending !== fill) return
+            pending = null
+        }
+        fill.cancel.cancel()
+        if (fill.waitingForApproval) gate.resolve(false)
+        if (service.bridge.connectionGeneration == fill.generation && !service.bridge.dropped) {
+            val result = if (error == null) {
+                HandleResult(true, null, mapOf("filled" to true))
+            } else failure(error)
+            service.bridge.sendResult(fill.replyId, result, fill.generation)
+        }
+    }
+
+    private fun failure(code: String): HandleResult {
+        val status = when (code) {
+            "vault_empty" -> "none saved for this app"
+            "vault_not_unlocked" -> "not unlocked"
+            "manual_entry_required" -> "fill stopped, enter the value on the phone"
+            else -> null
+        }
+        return HandleResult(false, code, mapOf("status" to status))
+    }
+
+    private data class Fill(
+        val replyId: String,
+        val entry: VaultEntry,
+        val target: VaultForeground,
+        val input: VaultFillInput,
+        val generation: Long,
+        val deadline: Long,
+        val cancel: CancellationSignal = CancellationSignal(),
+        var waitingForApproval: Boolean = false,
+        var startedBiometrics: Boolean = false,
+        var finishedBiometrics: Boolean = false,
+    )
+
+    private companion object {
+        const val FILL_TIMEOUT_MS = 40_000L
+        const val FOREGROUND_TIMEOUT_MS = 2_000L
+    }
+}
+
+internal data class VaultFillInput(val entryId: String, val ref: String, val usernameRef: String?) {
+    companion object {
+        private val uuid = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+        private val nodeRef = Regex("e[1-9][0-9]{0,8}")
+
+        fun parse(args: JSONObject, kind: VaultKind): VaultFillInput? {
+            val idField = if (kind == VaultKind.Login) "credential_id" else "payment_method_id"
+            val allowed = if (kind == VaultKind.Login) setOf(idField, "ref", "username_ref") else setOf(idField, "ref")
+            if (args.keys().asSequence().any { it !in allowed }) return null
+            val id = (args.opt(idField) as? String)?.takeIf(uuid::matches) ?: return null
+            val ref = (args.opt("ref") as? String)?.takeIf(nodeRef::matches) ?: return null
+            val user = if (args.has("username_ref")) {
+                (args.opt("username_ref") as? String)?.takeIf { nodeRef.matches(it) && it != ref } ?: return null
+            } else null
+            return VaultFillInput(id, ref, user)
+        }
+    }
+}

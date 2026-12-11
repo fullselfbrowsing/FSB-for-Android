@@ -30,16 +30,21 @@ class BridgeClient(
     var snapshotProvider: (() -> HandleResult)? = null
     var actionHandler: ((String) -> HandleResult)? = null
     var perceptionHandler: ((String) -> HandleResult)? = null
+    var phoneToolHandler: ((String) -> HandleResult?)? = null
+    var privateSurfaceVisible: () -> Boolean = { false }
+    var onDisconnected: () -> Unit = {}
     var onConfirmation: ((String) -> Unit)? = null
     var onRefusal: ((String) -> Unit)? = null
     var contextProvider: (String) -> ActionContext = { ActionContext() }
     var sessionPurpose: String = PairingPayload.PURPOSE
     var pendingDial: String = PairingPayload.LOOPBACK
-    var dropped: Boolean = false
+    @Volatile var dropped: Boolean = false
+        private set
+    @Volatile var connectionGeneration: Long = 0
         private set
     private var lastActionId: String? = null
-    private var socket: WebSocket? = null
-    private var suppressReconnect = 0
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var terminated = false
     private var backoffIndex = 0
     private var pingTask: ScheduledFuture<*>? = null
     val backoffMs = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
@@ -69,6 +74,11 @@ class BridgeClient(
     fun handle(raw: String): HandleResult {
         val type = EnvelopeCodec.field(raw, "type") ?: ""
         val tool = EnvelopeCodec.field(raw, "tool")
+        if (type == "mcp:ping") {
+            return HandleResult(success = true, errorCode = null, payload = mapOf("pong" to true))
+        }
+        if (privateSurfaceVisible()) return HandleResult(false, "confirmation_pending")
+        phoneToolHandler?.invoke(raw)?.let { return it }
         if (sessionPurpose == PairingPayload.RELAY && (type == "mcp:start-task" || tool == "stop_task" || tool == "get_task_status")) {
             val handle = EnvelopeCodec.field(raw, "handle") ?: "task"
             if (type == "mcp:start-task") taskHandles.add(handle)
@@ -80,9 +90,6 @@ class BridgeClient(
         }
         if (tool == "get_task_status" || tool in SafetySupervisor.ABSENT_TOOLS) {
             return HandleResult(success = false, errorCode = "TOOL_ABSENT")
-        }
-        if (type == "mcp:ping") {
-            return HandleResult(success = true, errorCode = null, payload = mapOf("pong" to true))
         }
         if (type == "mcp:get-page-snapshot" || type == "mcp:read-page" || type == "mcp:get-dom" || type == "mcp:capture-screenshot") {
             val guarded = guardRead(raw, type)
@@ -148,7 +155,9 @@ class BridgeClient(
         return null
     }
 
-    fun sendResult(id: String, result: HandleResult) {
+    @Synchronized
+    fun sendResult(id: String, result: HandleResult, generation: Long = connectionGeneration) {
+        if (dropped || generation != connectionGeneration) return
         val open = socket ?: return
         open.send(resultJson(id, result))
     }
@@ -165,19 +174,22 @@ class BridgeClient(
 
     private fun activeDial(): String = store.readDial() ?: pendingDial
 
+    @Synchronized
     private fun connect(url: String, origin: String?, firstFrame: String): WebSocket {
         stopPing()
+        connectionGeneration += 1
         val opened = sockets.open(url, origin, firstFrame, object : SocketEvents {
             override fun onMessage(webSocket: WebSocket, text: String) {
-                accept(webSocket, text)
+                if (webSocket === socket && !terminated) accept(webSocket, text)
             }
 
-            override fun onClosed() {
-                if (suppressReconnect > 0) {
-                    suppressReconnect -= 1
-                    return
+            override fun onClosed(webSocket: WebSocket) {
+                synchronized(this@BridgeClient) {
+                    if (webSocket !== socket || terminated || dropped) return
+                    dropped = true
+                    onDisconnected()
+                    scheduleReconnect()
                 }
-                scheduleReconnect()
             }
         })
         socket = opened
@@ -194,14 +206,13 @@ class BridgeClient(
             val secret = EnvelopeCodec.field(text, "secret") ?: return
             val expires = EnvelopeCodec.field(text, "expiresAt")?.toLongOrNull() ?: return
             store.write(secret, deviceId, expires, activeDial(), sessionPurpose)
-            suppressReconnect += 1
-            webSocket.close(1000, "paired")
             openAuth(deviceId, secret)
+            webSocket.close(1000, "paired")
             return
         }
         if (type == "mcp:pong") return
         val result = handle(text)
-        if (result.hold) return
+        if (result.hold || webSocket !== socket || dropped) return
         val id = EnvelopeCodec.field(text, "id") ?: return
         webSocket.send(resultJson(id, result))
     }
@@ -234,11 +245,25 @@ class BridgeClient(
         backoffIndex = (backoffIndex + 1).coerceAtMost(backoffMs.lastIndex)
         reconnectPlan()
         scheduler.schedule({
-            if (!reconnectAuth().ok) return@schedule
-            val deviceId = store.readDeviceId() ?: return@schedule
-            val secret = store.readSecret() ?: return@schedule
-            openAuth(deviceId, secret)
+            synchronized(this) {
+                if (terminated || !reconnectAuth().ok) return@schedule
+                val deviceId = store.readDeviceId() ?: return@schedule
+                val secret = store.readSecret() ?: return@schedule
+                openAuth(deviceId, secret)
+            }
         }, delay, TimeUnit.MILLISECONDS)
+    }
+
+    @Synchronized
+    fun shutDown() {
+        terminated = true
+        dropped = true
+        stopPing()
+        socket?.let {
+            socket = null
+            it.cancel()
+            scheduler.shutdownNow()
+        }
     }
 
     companion object {
@@ -320,7 +345,7 @@ class HandleResult(
 
 interface SocketEvents {
     fun onMessage(webSocket: WebSocket, text: String)
-    fun onClosed()
+    fun onClosed(webSocket: WebSocket)
 }
 
 interface DeviceSocket {
@@ -346,15 +371,16 @@ class OkHttpDeviceSocket : DeviceSocket {
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                events.onClosed(webSocket)
                 webSocket.close(code, reason)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                events.onClosed()
+                events.onClosed(webSocket)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                events.onClosed()
+                events.onClosed(webSocket)
             }
         })
     }

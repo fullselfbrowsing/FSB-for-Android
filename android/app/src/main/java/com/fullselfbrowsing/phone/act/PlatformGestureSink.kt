@@ -18,6 +18,7 @@ class PlatformGestureSink(
 ) : GestureSink {
     var performOn: (String?, (AccessibilityNodeInfo) -> Boolean) -> Boolean = { _, _ -> false }
     var boundsOf: (String) -> android.graphics.Rect? = { null }
+    var surfaceProtected: () -> Boolean = { false }
     private var armedRef: String? = null
     private var armedX = 0
     private var armedY = 0
@@ -118,7 +119,7 @@ class PlatformGestureSink(
     }
 
     override fun globalBack() {
-        didPerform = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        didPerform = !surfaceProtected() && service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
     }
 
     override fun cancelInFlight() {
@@ -170,7 +171,7 @@ class PlatformGestureSink(
     }
 
     override fun home() {
-        didPerform = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        didPerform = !surfaceProtected() && service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
     }
 
     override fun openUrl(url: String) {
@@ -179,7 +180,7 @@ class PlatformGestureSink(
         } catch (_: Exception) {
             null
         }
-        if (parsed == null || (parsed.scheme != "https" && parsed.scheme != "http")) {
+        if (surfaceProtected() || parsed == null || (parsed.scheme != "https" && parsed.scheme != "http")) {
             didPerform = false
             return
         }
@@ -189,7 +190,7 @@ class PlatformGestureSink(
     }
 
     override fun launch(packageName: String) {
-        if (NoGoList.refuses(packageName)) {
+        if (surfaceProtected() || NoGoList.refuses(packageName)) {
             didPerform = false
             return
         }
@@ -243,7 +244,7 @@ class PlatformGestureSink(
     }
 
     fun dispatch(gesture: GestureDescription, strokes: Int, durationMs: Long): Boolean {
-        if (strokes <= 0 || strokes > 20 || durationMs > 60_000L) return false
+        if (surfaceProtected() || strokes <= 0 || strokes > 20 || durationMs > 60_000L) return false
         val seen = generation
         return service.dispatchGesture(
             gesture,
@@ -300,14 +301,14 @@ class PlatformGestureSink(
     }
 
     private fun commitIme(text: String): Boolean {
-        if (Build.VERSION.SDK_INT < 33) return false
+        if (surfaceProtected() || Build.VERSION.SDK_INT < 33) return false
         val connection = service.inputMethod?.currentInputConnection ?: return false
         connection.commitText(text, 1, null)
         return true
     }
 
     private fun sendKey(code: Int): Boolean {
-        if (Build.VERSION.SDK_INT < 33) return false
+        if (surfaceProtected() || Build.VERSION.SDK_INT < 33) return false
         val connection = service.inputMethod?.currentInputConnection ?: return false
         connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))

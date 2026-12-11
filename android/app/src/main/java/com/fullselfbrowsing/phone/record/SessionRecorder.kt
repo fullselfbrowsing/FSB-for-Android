@@ -11,7 +11,7 @@ class SessionRecorder(
 
     fun record(packageName: String, actionSummary: String, messageBody: String? = null) {
         val known = secrets.snapshot()
-        val summary = PasswordMask.redactForLog(actionSummary, secrets = known)
+        val summary = PasswordMask.redactForLog(secrets.redactVault(actionSummary), secrets = known)
         if (messageBody != null) {
             PasswordMask.maskBeforeAppend(MaskNode(text = messageBody, password = true))
         }

@@ -1,5 +1,6 @@
 package com.fullselfbrowsing.phone.shell
 
+import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -77,6 +79,7 @@ fun FsbProductTheme(content: @Composable () -> Unit) {
 @Composable
 fun ConsentScreen(agentLabel: String = ConsentCopy.agentLabel) {
     val motionScale = motionScale()
+    val context = LocalContext.current
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier
@@ -107,6 +110,9 @@ fun ConsentScreen(agentLabel: String = ConsentCopy.agentLabel) {
                 text = ConsentCopy.restrictedSettings,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            TextButton(onClick = { context.startActivity(Intent(context, VaultActivity::class.java)) }) {
+                Text("Phone vault")
+            }
         }
     }
 }

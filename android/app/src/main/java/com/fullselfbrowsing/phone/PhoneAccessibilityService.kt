@@ -41,6 +41,9 @@ import com.fullselfbrowsing.phone.safety.PauseLatch
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import com.fullselfbrowsing.phone.safety.TypedSecrets
 import com.fullselfbrowsing.phone.shell.ConfirmationActivity
+import com.fullselfbrowsing.phone.shell.VaultActivity
+import com.fullselfbrowsing.phone.vault.VaultController
+import com.fullselfbrowsing.phone.vault.VaultForeground
 
 class PhoneAccessibilityService : AccessibilityService() {
     val badge = OverlayBadge()
@@ -54,6 +57,15 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val projector = Projector(refs, secrets)
     private val recorder = SessionRecorder(secrets)
     private val catalog = AppCatalog(emptyList())
+    internal val vault by lazy {
+        VaultController(
+            service = this,
+            tree = liveTree,
+            foreground = { foregroundInfo().let { VaultForeground(it.packageName, it.windowId) } },
+            locked = ::locked,
+            showGate = ::showGate,
+        )
+    }
     private var pendingRaw: String? = null
     private var gateVisible = false
     private lateinit var notifier: AgentNotifier
@@ -65,6 +77,9 @@ class PhoneAccessibilityService : AccessibilityService() {
             client.contextProvider = { raw -> actionContext(raw) }
             client.actionHandler = { raw -> dispatchAction(raw) }
             client.perceptionHandler = { raw -> dispatchPerception(raw) }
+            client.phoneToolHandler = { raw -> vault.handle(raw) }
+            client.privateSurfaceVisible = ::vaultSurfaceProtected
+            client.onDisconnected = { vault.disconnect() }
             client.onConfirmation = { raw ->
                 if (pendingRaw == null) pendingRaw = raw
                 showGate()
@@ -124,18 +139,24 @@ class PhoneAccessibilityService : AccessibilityService() {
                 serviceInfo = info
             }
         }
-        platformSink.performOn = { ref, action -> liveTree.perform(ref, action) }
+        platformSink.performOn = { ref, action -> !vaultSurfaceProtected() && liveTree.perform(ref, action) }
+        platformSink.surfaceProtected = ::vaultSurfaceProtected
         platformSink.boundsOf = { ref -> liveTree.bounds(ref) }
-        perception.captureSink = { ScreenshotGrab.grab(this) }
-        perception.sheetVisible = { gateVisible }
+        perception.captureSink = {
+            if (vaultSurfaceProtected() || vault.containsFilledSecrets) null else {
+                ScreenshotGrab.grab(this).takeUnless { vaultSurfaceProtected() || vault.containsFilledSecrets }
+            }
+        }
+        perception.sheetVisible = { gateVisible || vaultSurfaceProtected() }
         perception.beforeCapture = {
             val info = foregroundInfo()
             perception.packageName = info.packageName
-            perception.passwordVisible = liveTree.hasSecret()
+            perception.passwordVisible = vault.containsFilledSecrets || liveTree.hasSecret()
         }
-        supervisor.gate.onResolved = { approved ->
+        supervisor.gate.onResolved = resolved@{ approved ->
             gateVisible = false
-            com.fullselfbrowsing.phone.shell.ConfirmationActivity.finishIfShowing()
+            ConfirmationActivity.finishIfShowing()
+            if (vault.resolvePayment(approved)) return@resolved
             val raw = pendingRaw
             pendingRaw = null
             val id = raw?.let { EnvelopeCodec.field(it, "id") }
@@ -192,7 +213,9 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val type = event?.eventType ?: return
         if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
-            PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
+            val app = foregroundInfo().packageName
+            val vaultApproval = vault.busy && (app == packageName || (VaultActivity.visible && app == "com.android.systemui"))
+            if (!vaultApproval) PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = foregroundInfo().packageName
@@ -206,6 +229,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        bridge.shutDown()
+        vault.disconnect()
         mediaSession?.release()
         mediaSession = null
         badge.hide()
@@ -326,10 +351,15 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private fun stopAgent() {
+        supervisor.selfDisabled = true
+        bridge.shutDown()
+        vault.disconnect()
         badge.clearActing()
         badge.hide()
         KillSwitch.revoke(filesDir) { disableSelf() }
     }
+
+    private fun vaultSurfaceProtected(): Boolean = vault.busy || VaultActivity.visible
 
     companion object {
         var active: PhoneAccessibilityService? = null
