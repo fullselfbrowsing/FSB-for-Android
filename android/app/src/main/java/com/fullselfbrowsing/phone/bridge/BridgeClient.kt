@@ -167,7 +167,7 @@ class BridgeClient(
 
     fun openPair(token: String): WebSocket {
         val frame = pairFrame(token)
-        return connect(activeDial(), origin = null, firstFrame = frame.json)
+        return connect(pendingDial, origin = null, firstFrame = frame.json, pairingPurpose = sessionPurpose)
     }
 
     fun openAuth(deviceId: String, secret: String): WebSocket {
@@ -178,12 +178,13 @@ class BridgeClient(
     private fun activeDial(): String = store.readDial() ?: pendingDial
 
     @Synchronized
-    private fun connect(url: String, origin: String?, firstFrame: String): WebSocket {
+    private fun connect(url: String, origin: String?, firstFrame: String, pairingPurpose: String? = null): WebSocket {
         stopPing()
         connectionGeneration += 1
+        val previous = socket
         val opened = sockets.open(url, origin, firstFrame, object : SocketEvents {
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (webSocket === socket && !terminated) accept(webSocket, text)
+                if (webSocket === socket && !terminated) accept(webSocket, text, url, pairingPurpose)
             }
 
             override fun onClosed(webSocket: WebSocket) {
@@ -196,24 +197,26 @@ class BridgeClient(
             }
         })
         socket = opened
+        previous?.close(1000, "replaced")
         dropped = false
         backoffIndex = 0
         startPing(opened)
         return opened
     }
 
-    private fun accept(webSocket: WebSocket, text: String) {
+    private fun accept(webSocket: WebSocket, text: String, dial: String, pairingPurpose: String?) {
         val type = EnvelopeCodec.field(text, "type") ?: return
         if (type == "device:paired") {
+            if (pairingPurpose == null) return
             val deviceId = EnvelopeCodec.field(text, "deviceId") ?: return
             val secret = EnvelopeCodec.field(text, "secret") ?: return
             val expires = EnvelopeCodec.field(text, "expiresAt")?.toLongOrNull() ?: return
-            store.write(secret, deviceId, expires, activeDial(), sessionPurpose)
+            store.write(secret, deviceId, expires, dial, pairingPurpose)
+            sessionPurpose = pairingPurpose
             openAuth(deviceId, secret)
-            webSocket.close(1000, "paired")
             return
         }
-        if (type == "mcp:pong") return
+        if (pairingPurpose != null || type == "mcp:pong") return
         val result = handle(text)
         if (result.hold || webSocket !== socket || dropped || (supervisor.selfDisabled && result.success)) return
         val id = EnvelopeCodec.field(text, "id") ?: return

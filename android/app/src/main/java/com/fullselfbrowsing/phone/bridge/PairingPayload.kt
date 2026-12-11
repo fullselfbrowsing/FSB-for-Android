@@ -2,15 +2,18 @@ package com.fullselfbrowsing.phone.bridge
 
 object PairingPayload {
     private val used = mutableSetOf<String>()
+    private val tokenPattern = Regex("[A-Za-z0-9_-]{1,128}")
 
     fun parse(text: String, now: Long): ParsedQr {
         val purpose = EnvelopeCodec.field(text, "purpose") ?: return ParsedQr(false)
         val token = EnvelopeCodec.field(text, "token") ?: return ParsedQr(false)
+        if (!tokenPattern.matches(token)) return ParsedQr(false)
         val dial = EnvelopeCodec.field(text, "dial") ?: return ParsedQr(false)
         val exp = EnvelopeCodec.field(text, "exp")?.toLongOrNull() ?: return ParsedQr(false)
         if (now > exp) return ParsedQr(false)
         if (!dialAllowed(purpose, dial)) return ParsedQr(false)
-        val displayName = EnvelopeCodec.field(text, "name") ?: ""
+        val displayName = EnvelopeCodec.field(text, "name").orEmpty()
+            .filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }.take(120)
         return ParsedQr(ok = true, token = token, purpose = purpose, dial = dial, exp = exp, displayName = displayName)
     }
 
@@ -26,9 +29,10 @@ object PairingPayload {
         val rest = dial.removePrefix(prefix)
         val port = rest.substringBefore("/device")
         if (rest != "$port/device") return false
-        return port.toIntOrNull() != null
+        return port.toIntOrNull()?.let { it in 1..65535 } == true
     }
 
+    @Synchronized
     fun consume(token: String): Boolean = used.add(token)
 
     const val PURPOSE = "fsb-device-pair"

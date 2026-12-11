@@ -12,14 +12,14 @@ class PendingPairRecord(
 object PendingPair {
     private const val FILE = "fsb-pending-pair"
 
-    fun save(filesDir: File, token: String, dial: String, purpose: String, displayName: String) {
-        if (token.isEmpty()) return
+    fun save(filesDir: File, token: String, dial: String, purpose: String, displayName: String, exp: Long? = null) {
+        if (token.isEmpty() || !PairingPayload.dialAllowed(purpose, dial)) return
         File(filesDir, FILE).writeText(
-            "token=$token\ndial=$dial\npurpose=$purpose\ndisplayName=$displayName\n",
+            "token=$token\ndial=$dial\npurpose=$purpose\ndisplayName=$displayName\nexp=${exp ?: ""}\n",
         )
     }
 
-    fun take(filesDir: File): PendingPairRecord? {
+    fun take(filesDir: File, now: Long = System.currentTimeMillis()): PendingPairRecord? {
         val file = File(filesDir, FILE)
         if (!file.isFile) return null
         val fields = file.readLines().mapNotNull { line ->
@@ -29,10 +29,14 @@ object PendingPair {
         }.toMap()
         file.delete()
         val token = fields["token"]?.takeIf { it.isNotEmpty() } ?: return null
+        if (fields["exp"]?.toLongOrNull()?.let { now > it } == true) return null
+        val dial = fields["dial"]?.takeIf { it.isNotEmpty() } ?: PairingPayload.LOOPBACK
+        val purpose = fields["purpose"]?.takeIf { it.isNotEmpty() } ?: PairingPayload.PURPOSE
+        if (!PairingPayload.dialAllowed(purpose, dial)) return null
         return PendingPairRecord(
             token = token,
-            dial = fields["dial"]?.takeIf { it.isNotEmpty() } ?: PairingPayload.LOOPBACK,
-            purpose = fields["purpose"]?.takeIf { it.isNotEmpty() } ?: PairingPayload.PURPOSE,
+            dial = dial,
+            purpose = purpose,
             displayName = fields["displayName"].orEmpty(),
         )
     }

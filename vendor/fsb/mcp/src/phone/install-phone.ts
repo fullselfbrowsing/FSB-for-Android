@@ -45,6 +45,10 @@ export async function installPhone(input: InstallPhoneInput = {}): Promise<numbe
     stderr(`More than one device. Pass --serial.\n${devices.join('\n')}\n`);
     return 2;
   }
+  if (input.serial && !devices.includes(input.serial)) {
+    stderr(`ADB device ${input.serial} is unavailable or unauthorized.\n`);
+    return 2;
+  }
   const serial = input.serial ?? devices[0];
   const apk = input.apk ?? defaultApk;
   stdout(`Using serial ${serial}\n`);

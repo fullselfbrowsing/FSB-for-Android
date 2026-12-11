@@ -3,9 +3,11 @@ package com.fullselfbrowsing.phone.shell
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -26,27 +29,94 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.fullselfbrowsing.phone.PhoneAccessibilityService
 import com.fullselfbrowsing.phone.R
+import com.fullselfbrowsing.phone.bridge.PairingPayload
+import com.fullselfbrowsing.phone.bridge.ParsedQr
+import com.fullselfbrowsing.phone.bridge.PendingPair
 
 class ConsentActivity : ComponentActivity() {
-    companion object {
-        const val EXTRA_LABEL = "agentLabel"
+    private var scanned by mutableStateOf<ParsedQr?>(null)
+    private var pairingStatus by mutableStateOf("")
+    private var serviceEnabled by mutableStateOf(false)
+    private val openScanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val raw = result.data?.getStringExtra(PairScanActivity.RESULT_QR)
+            scanned = raw?.let { PairingPayload.parse(it, System.currentTimeMillis()) }?.takeIf { it.ok }
+            pairingStatus = if (scanned == null) "This pairing code expired. Scan a fresh code." else ""
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent {
             FsbProductTheme {
-                ConsentScreen(intent.getStringExtra(EXTRA_LABEL) ?: ConsentCopy.agentLabel)
+                val qr = scanned
+                ConsentScreen(
+                    agentLabel = qr?.let { ConsentCopy.labelFor(it.purpose, it.displayName) } ?: ConsentCopy.agentLabel,
+                    reviewingPair = qr != null,
+                    serviceEnabled = serviceEnabled,
+                    pairingStatus = pairingStatus,
+                    onScan = { openScanner.launch(Intent(this, PairScanActivity::class.java)) },
+                    onPair = ::authorizePair,
+                    onCancel = { scanned = null },
+                    onResumeAgent = {
+                        PhoneAccessibilityService.active?.pauseLatch?.clearFromResumeControl()
+                        pairingStatus = "Agent resumed."
+                    },
+                )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        serviceEnabled = PhoneAccessibilityService.active != null
+    }
+
+    override fun onStart() {
+        super.onStart()
+        showing = true
+    }
+
+    override fun onStop() {
+        showing = false
+        super.onStop()
+    }
+
+    private fun authorizePair() {
+        val qr = scanned ?: return
+        scanned = null
+        if (System.currentTimeMillis() > qr.exp) {
+            pairingStatus = "This pairing code expired. Scan a fresh code."
+            return
+        }
+        val service = PhoneAccessibilityService.active
+        if (service == null) {
+            PendingPair.save(filesDir, qr.token, qr.dial, qr.purpose, qr.displayName, qr.exp)
+            pairingStatus = "Enable Full Self Browsing in Accessibility before the code expires."
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } else {
+            service.pauseLatch.clearFromResumeControl()
+            service.beginPair(qr.token, qr.dial, qr.purpose)
+            pairingStatus = "Pairing request sent."
+        }
+    }
+
+    companion object {
+        @Volatile internal var showing = false
+            private set
     }
 }
 
@@ -77,7 +147,16 @@ fun FsbProductTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun ConsentScreen(agentLabel: String = ConsentCopy.agentLabel) {
+private fun ConsentScreen(
+    agentLabel: String,
+    reviewingPair: Boolean,
+    serviceEnabled: Boolean,
+    pairingStatus: String,
+    onScan: () -> Unit,
+    onPair: () -> Unit,
+    onCancel: () -> Unit,
+    onResumeAgent: () -> Unit,
+) {
     val motionScale = motionScale()
     val context = LocalContext.current
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -110,6 +189,17 @@ fun ConsentScreen(agentLabel: String = ConsentCopy.agentLabel) {
                 text = ConsentCopy.restrictedSettings,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (reviewingPair) {
+                Button(onClick = onPair) { Text("Allow pairing") }
+                TextButton(onClick = onCancel) { Text("Cancel") }
+            } else {
+                Button(onClick = onScan) { Text("Scan pairing QR") }
+                if (serviceEnabled) TextButton(onClick = onResumeAgent) { Text("Resume agent") }
+                TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                    Text("Accessibility settings")
+                }
+            }
+            if (pairingStatus.isNotBlank()) Text(pairingStatus)
             TextButton(onClick = { context.startActivity(Intent(context, VaultActivity::class.java)) }) {
                 Text("Phone vault")
             }

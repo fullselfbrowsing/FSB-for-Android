@@ -1,105 +1,139 @@
 package com.fullselfbrowsing.phone.shell
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
-import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.fullselfbrowsing.phone.PhoneAccessibilityService
 import com.fullselfbrowsing.phone.bridge.PairingPayload
-import com.fullselfbrowsing.phone.bridge.PendingPair
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 
 class PairScanActivity : ComponentActivity() {
+    private val analyzerExecutor = Executors.newSingleThreadExecutor()
+    private val scannerDelegate = lazy { BarcodeScanning.getClient() }
+    private val scanner by scannerDelegate
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var cameraGranted by mutableStateOf(false)
+    private var scanStatus by mutableStateOf("")
+    private var finishedScan = false
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        cameraGranted = it
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         enableEdgeToEdge()
         setContent {
             FsbProductTheme {
-                PairScanScreen(
-                    onQr = { raw -> accept(raw) },
-                )
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(24.dp)) {
+                        Text("Scan pairing QR", style = MaterialTheme.typography.titleLarge)
+                        if (cameraGranted) {
+                            if (scanStatus.isNotEmpty()) Text(scanStatus)
+                            AndroidView(
+                                factory = { PreviewView(this@PairScanActivity).also(::bindCamera) },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text("The camera reads the pairing code from your computer.")
+                            Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) {
+                                Text("Allow camera")
+                            }
+                        }
+                    }
+                }
             }
         }
+        if (!cameraGranted && savedInstanceState == null) cameraPermission.launch(Manifest.permission.CAMERA)
+    }
+
+    private fun bindCamera(view: PreviewView) {
+        val provider = ProcessCameraProvider.getInstance(this)
+        provider.addListener({
+            if (isFinishing || isDestroyed) return@addListener
+            runCatching {
+                val camera = provider.get()
+                cameraProvider = camera
+                val preview = Preview.Builder().build().apply { surfaceProvider = view.surfaceProvider }
+                val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                analysis.setAnalyzer(analyzerExecutor) { image ->
+                    val media = image.image
+                    if (media == null) {
+                        image.close()
+                    } else {
+                        scanner.process(InputImage.fromMediaImage(media, image.imageInfo.rotationDegrees))
+                            .addOnSuccessListener { codes ->
+                                codes.firstNotNullOfOrNull { it.rawValue }?.let(::accept)
+                            }
+                            .addOnCompleteListener { image.close() }
+                    }
+                }
+                camera.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            }.onFailure { scanStatus = "Could not start the camera." }
+        }, mainExecutor)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        showing = true
+    }
+
+    override fun onStop() {
+        showing = false
+        super.onStop()
     }
 
     private fun accept(raw: String) {
-        val parsed = PairingPayload.parse(raw, System.currentTimeMillis())
-        if (!parsed.ok) {
-            Log.i(TAG, "Pairing QR rejected")
+        if (finishedScan) return
+        if (!PairingPayload.parse(raw, System.currentTimeMillis()).ok) {
+            scanStatus = "This pairing code is invalid or expired."
             return
         }
-        val service = PhoneAccessibilityService.active
-        if (service != null) {
-            service.beginPair(parsed.token, parsed.dial, parsed.purpose)
-        } else {
-            PendingPair.save(filesDir, parsed.token, parsed.dial, parsed.purpose, parsed.displayName)
-        }
-        startActivity(android.content.Intent(this, ConsentActivity::class.java).putExtra(ConsentActivity.EXTRA_LABEL, ConsentCopy.labelFor(parsed.purpose, parsed.displayName)))
-        Log.i(TAG, "Pairing QR accepted")
+        finishedScan = true
+        setResult(RESULT_OK, Intent().putExtra(RESULT_QR, raw))
+        finish()
+    }
+
+    override fun onDestroy() {
+        cameraProvider?.unbindAll()
+        if (scannerDelegate.isInitialized()) scanner.close()
+        analyzerExecutor.shutdown()
+        super.onDestroy()
     }
 
     companion object {
-        private const val TAG = "PairScan"
-    }
-}
-
-@Composable
-private fun PairScanScreen(onQr: (String) -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text(text = "Scan the terminal code", color = FsbTokens.color(FsbTokens.productAccent))
-        Text(text = ConsentCopy.restrictedSettings)
-        AndroidView(
-            factory = { context ->
-                val previewView = PreviewView(context)
-                val provider = ProcessCameraProvider.getInstance(context)
-                val scanner = BarcodeScanning.getClient()
-                val executor = Executors.newSingleThreadExecutor()
-                provider.addListener({
-                    val camera = provider.get()
-                    val preview = Preview.Builder().build()
-                    preview.surfaceProvider = previewView.surfaceProvider
-                    val analysis = ImageAnalysis.Builder().build()
-                    analysis.setAnalyzer(executor) { image ->
-                        val media = image.image
-                        if (media != null) {
-                            val input = InputImage.fromMediaImage(media, image.imageInfo.rotationDegrees)
-                            scanner.process(input)
-                                .addOnSuccessListener { codes ->
-                                    val value = codes.firstOrNull()?.rawValue
-                                    if (value != null) onQr(value)
-                                }
-                                .addOnCompleteListener { image.close() }
-                        } else {
-                            image.close()
-                        }
-                    }
-                    camera.unbindAll()
-                    camera.bindToLifecycle(
-                        context as ComponentActivity,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis,
-                    )
-                }, context.mainExecutor)
-                previewView
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+        const val RESULT_QR = "fsb-pairing-code"
+        @Volatile internal var showing = false
+            private set
     }
 }

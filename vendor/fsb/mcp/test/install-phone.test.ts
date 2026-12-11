@@ -42,6 +42,21 @@ describe('install --phone', () => {
     assert.equal(calls.some((args) => args.includes('install')), false);
   });
 
+  test('an explicit serial must be authorized before install', async () => {
+    const calls: string[][] = [];
+    const code = await installPhone({
+      serial: 'unavailable',
+      adb: async (args) => {
+        calls.push(args);
+        return 'List of devices attached\nunavailable\tunauthorized\nemulator-5554\tdevice\n';
+      },
+      stdout: () => {},
+      stderr: () => {},
+    });
+    assert.equal(code, 2);
+    assert.deepEqual(calls, [['devices']]);
+  });
+
   test('one device installs, reverses tcp:7225, and does not log the token', async () => {
     const calls: string[][] = [];
     let out = '';

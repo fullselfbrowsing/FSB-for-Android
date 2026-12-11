@@ -56,6 +56,8 @@ import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import com.fullselfbrowsing.phone.safety.TypedSecrets
 import com.fullselfbrowsing.phone.shell.ConfirmationActivity
+import com.fullselfbrowsing.phone.shell.ConsentActivity
+import com.fullselfbrowsing.phone.shell.PairScanActivity
 import com.fullselfbrowsing.phone.shell.ReplyGrantActivity
 import com.fullselfbrowsing.phone.shell.VaultActivity
 import com.fullselfbrowsing.phone.trigger.LiveTriggers
@@ -122,7 +124,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 vault.handle(raw) ?: capabilities.handle(raw) ?: recording.handle(raw) ?: dispatchObservation(raw)
             }
             client.privateSurfaceVisible = {
-                vaultSurfaceProtected() || capabilities.busy || recording.busy || ReplyGrantActivity.isShowing()
+                deviceUiVisible() || capabilities.busy || recording.busy
             }
             client.screenGuard = { screenRefusal(readWindows()) }
             client.onDisconnected = {
@@ -193,18 +195,18 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         platformSink.performOn = { ref, action -> !platformSink.surfaceProtected() && liveTree.perform(ref, action) }
         platformSink.surfaceProtected = {
-            supervisor.selfDisabled || vaultSurfaceProtected() || ReplyGrantActivity.isShowing()
+            supervisor.selfDisabled || deviceUiVisible()
         }
         perception.screenGuard = { fixture -> screenRefusal(fixture.nodes) }
         platformSink.boundsOf = { ref -> liveTree.bounds(ref) }
         perception.captureSink = {
-            if (vaultSurfaceProtected() || vault.containsFilledSecrets) null else {
+            if (deviceUiVisible() || vault.containsFilledSecrets) null else {
                 ScreenshotGrab.grab(this).takeUnless {
-                    vaultSurfaceProtected() || vault.containsFilledSecrets || screenRefusal(readWindows()) != null
+                    deviceUiVisible() || vault.containsFilledSecrets || screenRefusal(readWindows()) != null
                 }
             }
         }
-        perception.sheetVisible = { gateVisible || vaultSurfaceProtected() || ReplyGrantActivity.isShowing() }
+        perception.sheetVisible = { gateVisible || deviceUiVisible() }
         perception.beforeCapture = {
             val info = foregroundInfo()
             perception.packageName = info.packageName
@@ -272,6 +274,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     fun beginPair(token: String, dial: String = com.fullselfbrowsing.phone.bridge.PairingPayload.LOOPBACK, purpose: String = com.fullselfbrowsing.phone.bridge.PairingPayload.PURPOSE) {
+        if (!com.fullselfbrowsing.phone.bridge.PairingPayload.dialAllowed(purpose, dial)) return
         if (!com.fullselfbrowsing.phone.bridge.PairingPayload.consume(token)) return
         bridge.pendingDial = dial
         bridge.sessionPurpose = purpose
@@ -294,7 +297,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
             val app = foregroundInfo().packageName
             val vaultApproval = vault.busy && (app == packageName || (VaultActivity.visible && app == "com.android.systemui"))
-            val localApproval = app == packageName && (gateVisible || ReplyGrantActivity.isShowing())
+            val localApproval = app == packageName &&
+                (gateVisible || ReplyGrantActivity.isShowing() || ConsentActivity.showing || PairScanActivity.showing)
             if (!vaultApproval && !localApproval) PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -415,8 +419,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private fun recordingBlocked(): Boolean =
-        supervisor.selfDisabled || locked() || bridge.dropped || vaultSurfaceProtected() ||
-            ReplyGrantActivity.isShowing() || NoGoList.refuses(foregroundInfo().packageName)
+        supervisor.selfDisabled || locked() || bridge.dropped || deviceUiVisible() ||
+            NoGoList.refuses(foregroundInfo().packageName)
 
     private fun performReplayStep(step: ReplayStep, allowed: () -> Boolean): Boolean {
         if (NoGoList.refuses(step.packageName)) return false
@@ -562,6 +566,9 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun vaultSurfaceProtected(): Boolean = vault.busy || VaultActivity.visible
 
+    private fun deviceUiVisible(): Boolean =
+        vaultSurfaceProtected() || ReplyGrantActivity.isShowing() || ConsentActivity.showing || PairScanActivity.showing
+
     internal fun screenRefusal(nodes: List<UiNode>): String? {
         if (supervisor.selfDisabled) return "self_disabled"
         return if (supervisor.blockInjection(InjectionHook.classifyScreen(nodes))) "screen_injection" else null
@@ -569,7 +576,7 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun canObserveScreen(): Boolean =
         !supervisor.selfDisabled && !bridge.dropped && bridge.connectionGeneration > 0 &&
-            !gateVisible && !vaultSurfaceProtected() && !ReplyGrantActivity.isShowing() && !locked()
+            !gateVisible && !deviceUiVisible() && !locked()
 
     companion object {
         private val observationTypes = setOf(

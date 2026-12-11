@@ -2,6 +2,9 @@ package com.fullselfbrowsing.phone.bridge
 
 import com.fullselfbrowsing.phone.indicator.KillSwitch
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
+import okhttp3.Request
+import okhttp3.WebSocket
+import okio.ByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -42,6 +45,45 @@ class BridgeClientTest {
         assertEquals("fsb-device-relay", taken?.purpose)
         assertEquals("agent.example", taken?.displayName)
         assertEquals(null, PendingPair.take(dir))
+    }
+
+    @Test
+    fun pendingConsentIsDiscardedAfterExpiration() {
+        val dir = Files.createTempDirectory("fsb-expired-pair").toFile()
+        PendingPair.save(dir, "token-2", PairingPayload.LOOPBACK, PairingPayload.PURPOSE, "", exp = 100)
+        assertEquals(null, PendingPair.take(dir, now = 101))
+        assertEquals(null, PendingPair.take(dir, now = 99))
+    }
+
+    @Test
+    fun freshPairingUsesTheReviewedDialEvenWithAnOlderBinding() {
+        val dir = Files.createTempDirectory("fsb-repair").toFile()
+        val store = TokenStore(dir)
+        store.write("previous-secret", "previous-device", 9_000L, PairingPayload.LOOPBACK, PairingPayload.PURPOSE)
+        val dials = mutableListOf<String>()
+        val listeners = mutableListOf<SocketEvents>()
+        val fake = object : DeviceSocket {
+            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
+                dials.add(url)
+                listeners.add(events)
+                return TestSocket(url)
+            }
+        }
+        val client = BridgeClient(store, SafetySupervisor(), fake)
+        client.pendingDial = PairingPayload.FLY_WSS
+        client.sessionPurpose = PairingPayload.RELAY
+        try {
+            val pairing = client.openPair("fresh-token")
+            listeners.single().onMessage(
+                pairing,
+                """{"id":"pair","type":"device:paired","payload":{"deviceId":"new-device","secret":"new-secret","expiresAt":90000}}""",
+            )
+            assertEquals(listOf(PairingPayload.FLY_WSS, PairingPayload.FLY_WSS), dials)
+            assertEquals(PairingPayload.FLY_WSS, store.readDial())
+            assertEquals(PairingPayload.RELAY, store.readPurpose())
+        } finally {
+            client.shutDown()
+        }
     }
 
     @Test
@@ -119,5 +161,14 @@ class BridgeClientTest {
 
     private fun qr(exp: Long, dial: String, purpose: String, name: String = ""): String {
         return """{"v":1,"purpose":"$purpose","token":"tok-$exp","exp":$exp,"dial":"$dial","name":"$name"}"""
+    }
+
+    private class TestSocket(private val url: String) : WebSocket {
+        override fun request(): Request = Request.Builder().url(url).build()
+        override fun queueSize(): Long = 0
+        override fun send(text: String): Boolean = true
+        override fun send(bytes: ByteString): Boolean = true
+        override fun close(code: Int, reason: String?): Boolean = true
+        override fun cancel() = Unit
     }
 }
