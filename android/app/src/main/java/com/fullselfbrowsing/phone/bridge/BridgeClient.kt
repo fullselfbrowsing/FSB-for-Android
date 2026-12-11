@@ -37,12 +37,18 @@ class BridgeClient(
     var screenGuard: () -> String? = { null }
     var onAuthSocketOpened: () -> Unit = {}
     var onPaired: () -> Unit = {}
+    /** A pairing attempt ended without device:paired: unreachable, wrong certificate, or a spent code. */
+    var onPairFailed: () -> Unit = {}
+    /** The binding has dropped and [STALLED_AFTER] reconnects in a row have not opened a socket. */
+    var onReconnectStalled: () -> Unit = {}
     var onDisconnected: () -> Unit = {}
     var onConfirmation: ((String) -> Unit)? = null
     var onRefusal: ((String) -> Unit)? = null
     var contextProvider: (String) -> ActionContext = { ActionContext() }
     var sessionPurpose: String = PairingPayload.PURPOSE
     var pendingDial: String = PairingPayload.LOOPBACK
+    /** The certificate fingerprint from the Wi-Fi code being paired. */
+    var pendingFingerprint: String? = null
     @Volatile var dropped: Boolean = false
         private set
     @Volatile var connectionGeneration: Long = 0
@@ -51,6 +57,7 @@ class BridgeClient(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var terminated = false
     private var backoffIndex = 0
+    private var failedReconnects = 0
     private var reconnectTask: ScheduledFuture<*>? = null
     private var pingTask: ScheduledFuture<*>? = null
     val backoffMs = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
@@ -187,46 +194,73 @@ class BridgeClient(
         open.send(resultJson(id, result))
     }
 
-    fun openPair(token: String): WebSocket {
+    /** Returns null when the dial is a Wi-Fi address and there is no fingerprint to pin. */
+    fun openPair(token: String): WebSocket? {
         val frame = pairFrame(token)
-        return connect(pendingDial, origin = null, firstFrame = frame.json, pairingPurpose = sessionPurpose)
+        val dial = pendingDial
+        return connect(dial, origin = null, firstFrame = frame.json, pin = pinFor(dial, pendingFingerprint), pairingPurpose = sessionPurpose)
     }
 
-    fun openAuth(deviceId: String, secret: String): WebSocket {
+    /** Returns null when the stored dial is a Wi-Fi address and its fingerprint is missing. */
+    fun openAuth(deviceId: String, secret: String): WebSocket? {
         val frame = authFrame(deviceId, secret)
-        return connect(activeDial(), origin = frame.origin, firstFrame = frame.json)
+        val dial = activeDial()
+        return connect(dial, origin = frame.origin, firstFrame = frame.json, pin = pinFor(dial, store.readFingerprint()))
     }
 
     private fun activeDial(): String = store.readDial() ?: pendingDial
 
+    /** Only a Wi-Fi dial is pinned. The relay keeps the system trust store and loopback has no TLS. */
+    private fun pinFor(dial: String, fingerprint: String?): String? {
+        return if (PairingPayload.lanHost(dial) != null) fingerprint.orEmpty() else null
+    }
+
     @Synchronized
-    private fun connect(url: String, origin: String?, firstFrame: String, pairingPurpose: String? = null): WebSocket {
+    private fun connect(
+        url: String,
+        origin: String?,
+        firstFrame: String,
+        pin: String?,
+        pairingPurpose: String? = null,
+    ): WebSocket? {
+        if (pin != null && !PairingPayload.fingerprintAllowed(pin)) {
+            // A Wi-Fi address with no fingerprint has nothing to prove the computer's identity.
+            if (pairingPurpose != null && !terminated) onPairFailed()
+            return null
+        }
         stopPing()
         reconnectTask?.cancel(false)
         if (socket != null && !dropped) endSession()
+        if (pairingPurpose != null) failedReconnects = 0
         connectionGeneration += 1
         val generation = connectionGeneration
         taskHandles.clear()
         val previous = socket
-        val opened = sockets.open(url, origin, firstFrame, object : SocketEvents {
+        val events = object : SocketEvents {
             override fun onOpen(webSocket: WebSocket) {
                 withSession(generation) {
-                    if (pairingPurpose == null && webSocket === socket) onAuthSocketOpened()
+                    if (pairingPurpose == null && webSocket === socket) {
+                        failedReconnects = 0
+                        onAuthSocketOpened()
+                    }
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (webSocket === socket && !terminated) accept(webSocket, text, url, pairingPurpose, generation)
+                if (webSocket === socket && !terminated) accept(webSocket, text, url, pin, pairingPurpose, generation)
             }
 
             override fun onClosed(webSocket: WebSocket) {
                 synchronized(this@BridgeClient) {
                     if (webSocket !== socket || terminated || dropped) return
                     endSession()
+                    // A pairing socket that is still current never received device:paired.
+                    if (pairingPurpose != null) onPairFailed()
                     scheduleReconnect()
                 }
             }
-        })
+        }
+        val opened = sockets.open(url, origin, firstFrame, events, pin)
         socket = opened
         previous?.close(1000, "replaced")
         dropped = false
@@ -235,7 +269,14 @@ class BridgeClient(
         return opened
     }
 
-    private fun accept(webSocket: WebSocket, text: String, dial: String, pairingPurpose: String?, generation: Long) {
+    private fun accept(
+        webSocket: WebSocket,
+        text: String,
+        dial: String,
+        pin: String?,
+        pairingPurpose: String?,
+        generation: Long,
+    ) {
         val type = EnvelopeCodec.field(text, "type") ?: return
         if (type == "device:paired") {
             if (pairingPurpose == null) return
@@ -243,7 +284,7 @@ class BridgeClient(
             val secret = EnvelopeCodec.field(text, "secret") ?: return
             val expires = EnvelopeCodec.field(text, "expiresAt")?.toLongOrNull() ?: return
             withSession(generation) {
-                store.write(secret, deviceId, expires, dial, pairingPurpose)
+                store.write(secret, deviceId, expires, dial, pairingPurpose, pin.orEmpty())
                 sessionPurpose = pairingPurpose
                 onPaired()
                 openAuth(deviceId, secret)
@@ -287,6 +328,8 @@ class BridgeClient(
     private fun scheduleReconnect() {
         dropped = true
         stopPing()
+        failedReconnects += 1
+        if (failedReconnects == STALLED_AFTER && reconnectAuth().ok) onReconnectStalled()
         val delay = backoffMs[backoffIndex.coerceAtMost(backoffMs.lastIndex)]
         backoffIndex = (backoffIndex + 1).coerceAtMost(backoffMs.lastIndex)
         reconnectPlan()
@@ -296,6 +339,8 @@ class BridgeClient(
                 if (generation != connectionGeneration || terminated || !reconnectAuth().ok) return@schedule
                 val deviceId = store.readDeviceId() ?: return@schedule
                 val secret = store.readSecret() ?: return@schedule
+                // After a failed pairing the stored binding is the one being resumed.
+                store.readPurpose()?.let { sessionPurpose = it }
                 openAuth(deviceId, secret)
             }
         }, delay, TimeUnit.MILLISECONDS)
@@ -332,6 +377,7 @@ class BridgeClient(
 
     companion object {
         const val PING_MS = 25_000L
+        const val STALLED_AFTER = 5
         private val ROUTED = setOf(
             "mcp:read-page",
             "mcp:get-dom",
@@ -413,19 +459,28 @@ interface SocketEvents {
 }
 
 interface DeviceSocket {
-    fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket
+    /** [pin] is the certificate fingerprint a Wi-Fi server must present. Null means no pinning. */
+    fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents, pin: String? = null): WebSocket
 }
 
 class OkHttpDeviceSocket : DeviceSocket {
     private val client = OkHttpClient.Builder()
         .pingInterval(BridgeClient.PING_MS, TimeUnit.MILLISECONDS)
         .build()
+    private var pinned: Pair<String, OkHttpClient>? = null
 
-    override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
+    @Synchronized
+    private fun clientFor(pin: String?): OkHttpClient {
+        if (pin == null) return client
+        pinned?.takeIf { it.first == pin }?.let { return it.second }
+        return PinnedTls.client(client, pin).also { pinned = pin to it }
+    }
+
+    override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents, pin: String?): WebSocket {
         val request = Request.Builder().url(url).apply {
             if (origin != null) header("Origin", origin)
         }.build()
-        return client.newWebSocket(request, object : WebSocketListener() {
+        return clientFor(pin).newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (webSocket.send(firstFrame)) events.onOpen(webSocket)
             }

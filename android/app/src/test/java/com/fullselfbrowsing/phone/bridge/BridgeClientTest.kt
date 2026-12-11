@@ -70,7 +70,7 @@ class BridgeClientTest {
         val dials = mutableListOf<String>()
         val listeners = mutableListOf<SocketEvents>()
         val fake = object : DeviceSocket {
-            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
+            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents, pin: String?): WebSocket {
                 dials.add(url)
                 listeners.add(events)
                 return TestSocket(url)
@@ -80,7 +80,7 @@ class BridgeClientTest {
         client.pendingDial = PairingPayload.FLY_WSS
         client.sessionPurpose = PairingPayload.RELAY
         try {
-            val pairing = client.openPair("fresh-token")
+            val pairing = client.openPair("fresh-token")!!
             listeners.single().onMessage(
                 pairing,
                 """{"id":"pair","type":"device:paired","payload":{"deviceId":"new-device","secret":"new-secret","expiresAt":90000}}""",
@@ -194,7 +194,7 @@ class BridgeClientTest {
     @Test fun replacementEndsPreviousSessionExactlyOnceAndInvalidatesItsApprovals() {
         val listeners = mutableListOf<SocketEvents>()
         val sockets = object : DeviceSocket {
-            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
+            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents, pin: String?): WebSocket {
                 listeners += events
                 return TestSocket(url)
             }
@@ -203,7 +203,7 @@ class BridgeClientTest {
         var cleanups = 0
         client.onDisconnected = { cleanups++ }
         try {
-            val old = client.openAuth("one", "secret")
+            val old = client.openAuth("one", "secret")!!
             val generation = client.connectionGeneration
             client.openPair("next")
             listeners.first().onClosed(old)
@@ -218,7 +218,7 @@ class BridgeClientTest {
     @Test fun disconnectDuringScreenReadPreventsDispatchAfterReconnect() {
         lateinit var listener: SocketEvents
         val sockets = object : DeviceSocket {
-            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
+            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents, pin: String?): WebSocket {
                 listener = events
                 return TestSocket(url)
             }
@@ -239,7 +239,7 @@ class BridgeClientTest {
         }
         val workers = Executors.newFixedThreadPool(2)
         try {
-            val socket = client.openAuth("first", "secret")
+            val socket = client.openAuth("first", "secret")!!
             val first = listener
             val frame = """{"id":"tap","type":"mcp:execute-action","payload":{"tool":"cdpClickAt","params":{"x":12,"y":18}}}"""
             val action = workers.submit { first.onMessage(socket, frame) }
@@ -254,6 +254,219 @@ class BridgeClientTest {
         } finally {
             resume.countDown()
             workers.shutdownNow()
+            client.shutDown()
+        }
+    }
+
+    private class Opened(val url: String, val pin: String?, val events: SocketEvents, val socket: WebSocket)
+
+    private class RecordingSockets : DeviceSocket {
+        val opened = mutableListOf<Opened>()
+
+        @Synchronized
+        override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents, pin: String?): WebSocket {
+            val socket = TestSocket(url)
+            opened += Opened(url, pin, events, socket)
+            return socket
+        }
+
+        @Synchronized
+        fun count(): Int = opened.size
+
+        @Synchronized
+        fun at(index: Int): Opened = opened[index]
+    }
+
+    private val wifiDial = "wss://192.168.1.23:7227"
+    private val wifiPin = "q".repeat(43)
+    private val pairedFrame =
+        """{"id":"pair","type":"device:paired","payload":{"deviceId":"wifi-device","secret":"wifi-secret","expiresAt":${Long.MAX_VALUE}}}"""
+
+    private fun wifiClient(sockets: DeviceSocket, dir: File = Files.createTempDirectory("fsb-wifi").toFile()): BridgeClient {
+        return BridgeClient(TokenStore(dir), SafetySupervisor(), sockets).also {
+            it.pendingDial = wifiDial
+            it.sessionPurpose = PairingPayload.LAN
+            it.pendingFingerprint = wifiPin
+        }
+    }
+
+    @Test fun aWifiPairPinsTheFingerprintAndKeepsItForEveryLaterSocket() {
+        val sockets = RecordingSockets()
+        val client = wifiClient(sockets)
+        var failed = 0
+        client.onPairFailed = { failed++ }
+        try {
+            val pairing = client.openPair("wifi-token")!!
+            assertEquals(wifiDial, sockets.at(0).url)
+            assertEquals(wifiPin, sockets.at(0).pin)
+
+            sockets.at(0).events.onMessage(pairing, pairedFrame)
+            assertEquals(wifiPin, client.store.readFingerprint())
+            assertEquals(wifiDial, client.store.readDial())
+            assertEquals(PairingPayload.LAN, client.store.readPurpose())
+            // The auth socket that follows device:paired is pinned to the same certificate.
+            assertEquals(2, sockets.count())
+            assertEquals(wifiDial, sockets.at(1).url)
+            assertEquals(wifiPin, sockets.at(1).pin)
+
+            // The pairing socket closing after it was replaced is not a failed pairing.
+            sockets.at(0).events.onClosed(pairing)
+            assertEquals(0, failed)
+
+            // A later scan must not change the pin an existing binding reconnects with.
+            client.pendingFingerprint = "z".repeat(43)
+            client.openAuth("wifi-device", "wifi-secret")
+            assertEquals(wifiPin, sockets.at(2).pin)
+        } finally {
+            client.shutDown()
+        }
+    }
+
+    @Test fun aScheduledReconnectOverWifiIsPinned() {
+        val sockets = RecordingSockets()
+        val dir = Files.createTempDirectory("fsb-wifi-reconnect").toFile()
+        TokenStore(dir).write("wifi-secret", "wifi-device", Long.MAX_VALUE, wifiDial, PairingPayload.LAN, wifiPin)
+        val client = BridgeClient(TokenStore(dir), SafetySupervisor(), sockets)
+        client.sessionPurpose = PairingPayload.LAN
+        try {
+            val first = client.openAuth("wifi-device", "wifi-secret")!!
+            sockets.at(0).events.onClosed(first)
+            val deadline = System.currentTimeMillis() + 6_000L
+            while (sockets.count() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(25)
+            assertEquals(2, sockets.count())
+            assertEquals(wifiDial, sockets.at(1).url)
+            assertEquals(wifiPin, sockets.at(1).pin)
+        } finally {
+            client.shutDown()
+        }
+    }
+
+    @Test fun aWifiDialWithoutAFingerprintNeverOpensASocket() {
+        for (missing in listOf(null, "", " ", "q".repeat(42), "q".repeat(42) + "+")) {
+            val sockets = RecordingSockets()
+            val client = wifiClient(sockets)
+            client.pendingFingerprint = missing
+            var failed = 0
+            client.onPairFailed = { failed++ }
+            try {
+                assertEquals(null, client.openPair("wifi-token"))
+                assertEquals(0, sockets.count())
+                assertEquals(1, failed)
+            } finally {
+                client.shutDown()
+            }
+        }
+
+        // A stored Wi-Fi binding that lost its fingerprint is not dialled either.
+        val sockets = RecordingSockets()
+        val dir = Files.createTempDirectory("fsb-wifi-nopin").toFile()
+        TokenStore(dir).write("wifi-secret", "wifi-device", Long.MAX_VALUE, wifiDial, PairingPayload.LAN)
+        val client = BridgeClient(TokenStore(dir), SafetySupervisor(), sockets)
+        var failed = 0
+        client.onPairFailed = { failed++ }
+        try {
+            assertEquals(null, client.openAuth("wifi-device", "wifi-secret"))
+            assertEquals(0, sockets.count())
+            assertEquals(0, failed)
+        } finally {
+            client.shutDown()
+        }
+    }
+
+    @Test fun theCableAndTheRelayAreNeverPinned() {
+        val sockets = RecordingSockets()
+        val client = BridgeClient(TokenStore(Files.createTempDirectory("fsb-nopin").toFile()), SafetySupervisor(), sockets)
+        // A fingerprint left over from an earlier Wi-Fi scan must not reach another transport.
+        client.pendingFingerprint = wifiPin
+        try {
+            client.openPair("usb-token")
+            assertEquals(PairingPayload.LOOPBACK, sockets.at(0).url)
+            assertEquals(null, sockets.at(0).pin)
+            client.pendingDial = PairingPayload.FLY_WSS
+            client.sessionPurpose = PairingPayload.RELAY
+            val relay = client.openPair("relay-token")!!
+            assertEquals(null, sockets.at(1).pin)
+            sockets.at(1).events.onMessage(
+                relay,
+                """{"id":"pair","type":"device:paired","payload":{"deviceId":"relay-device","secret":"relay-secret","expiresAt":90000}}""",
+            )
+            assertEquals(null, client.store.readFingerprint())
+            assertEquals(null, sockets.at(2).pin)
+        } finally {
+            client.shutDown()
+        }
+    }
+
+    @Test fun aPairingSocketThatClosesBeforePairedFailsExactlyOnce() {
+        val sockets = RecordingSockets()
+        val client = wifiClient(sockets)
+        var failed = 0
+        var paired = 0
+        client.onPairFailed = { failed++ }
+        client.onPaired = { paired++ }
+        try {
+            val pairing = client.openPair("wifi-token")!!
+            // OkHttp reports a closing socket and then a closed one.
+            sockets.at(0).events.onClosed(pairing)
+            sockets.at(0).events.onClosed(pairing)
+            assertEquals(1, failed)
+            assertEquals(0, paired)
+            assertEquals(null, client.store.readSecret())
+            // Nothing is bound, so nothing reconnects.
+            Thread.sleep(150)
+            assertEquals(1, sockets.count())
+
+            // A fresh scan starts a new attempt, and its own failure is reported once more.
+            val again = client.openPair("wifi-token-2")!!
+            sockets.at(1).events.onClosed(again)
+            assertEquals(2, failed)
+        } finally {
+            client.shutDown()
+        }
+    }
+
+    @Test fun aFailedWifiPairResumesTheOlderBindingWithItsOwnPurpose() {
+        val sockets = RecordingSockets()
+        val dir = Files.createTempDirectory("fsb-wifi-older").toFile()
+        TokenStore(dir).write("relay-secret", "relay-device", Long.MAX_VALUE, PairingPayload.FLY_WSS, PairingPayload.RELAY)
+        val client = wifiClient(sockets, dir)
+        try {
+            val pairing = client.openPair("wifi-token")!!
+            sockets.at(0).events.onClosed(pairing)
+            val deadline = System.currentTimeMillis() + 6_000L
+            while (sockets.count() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(25)
+            assertEquals(2, sockets.count())
+            assertEquals(PairingPayload.FLY_WSS, sockets.at(1).url)
+            assertEquals(null, sockets.at(1).pin)
+            assertEquals(PairingPayload.RELAY, client.sessionPurpose)
+        } finally {
+            client.shutDown()
+        }
+    }
+
+    @Test fun aBindingThatKeepsFailingToReconnectReportsAStallOnce() {
+        val sockets = RecordingSockets()
+        val dir = Files.createTempDirectory("fsb-wifi-stall").toFile()
+        TokenStore(dir).write("wifi-secret", "wifi-device", Long.MAX_VALUE, wifiDial, PairingPayload.LAN, wifiPin)
+        val client = BridgeClient(TokenStore(dir), SafetySupervisor(), sockets)
+        var stalled = 0
+        var opened = 0
+        client.onReconnectStalled = { stalled++ }
+        client.onAuthSocketOpened = { opened++ }
+        try {
+            // Each socket closes without opening. The client is told on the fifth close in a row.
+            var socket = client.openAuth("wifi-device", "wifi-secret")!!
+            for (attempt in 1..BridgeClient.STALLED_AFTER + 1) {
+                sockets.at(sockets.count() - 1).events.onClosed(socket)
+                assertEquals(if (attempt >= BridgeClient.STALLED_AFTER) 1 else 0, stalled)
+                socket = client.openAuth("wifi-device", "wifi-secret")!!
+            }
+            // A socket that opens clears the count, so the next drop is not a stall.
+            sockets.at(sockets.count() - 1).events.onOpen(socket)
+            assertEquals(1, opened)
+            sockets.at(sockets.count() - 1).events.onClosed(socket)
+            assertEquals(1, stalled)
+        } finally {
             client.shutDown()
         }
     }
