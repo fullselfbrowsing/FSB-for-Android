@@ -12,6 +12,7 @@ import { WebSocketBridge } from '../src/bridge.js';
 import { LanListener } from '../src/lan-listener.js';
 import { isLocalPeer, isPrivateIpv4 } from '../src/phone/lan-address.js';
 import { loadOrCreateLanIdentity } from '../src/phone/lan-identity.js';
+import { startPhoneLan } from '../src/phone/lan-start.js';
 import { issuePairingToken } from '../src/phone/pair-qr.js';
 
 const OTHER_DEVICE_ID = 'OtherDev1';
@@ -264,6 +265,41 @@ describe('lan listener', { concurrency: false }, () => {
       (error: unknown) => (error as { code?: string }).code === 'LAN_TLS_REQUIRED',
     );
     assert.equal(listener.listeningPort(), 0);
+  });
+
+  test('after a server restart the phone reconnects with its secret to the same certificate', async () => {
+    rotateBridgeSessionSecret();
+    const first = startPhoneLan(new WebSocketBridge({ port: 0 }), { port: 0, host: '127.0.0.1', log: () => {} });
+    await first.settled;
+    const paired = await pairOverTls(first.port());
+    const before = paired.fingerprint;
+    paired.ws.terminate();
+    await first.close();
+
+    // A new server process has none of the first one's memory. It has the two files under ~/.fsb.
+    const bridge = new WebSocketBridge({ port: 0 });
+    bridge.requirePhoneDevice();
+    const second = startPhoneLan(bridge, { port: 0, host: '127.0.0.1', log: () => {} });
+    await second.settled;
+    const phone = pinnedClient(second.port());
+    try {
+      assert.equal(await onceOpen(phone.ws), true);
+      assert.equal(phone.seenFingerprint(), before);
+      phone.ws.send(JSON.stringify({ type: 'device:auth', payload: { secret: paired.secret } }));
+      assert.equal(
+        await until(() => phone.frames.map(parsedFrame).some((frame) => frame?.type === 'agent:register')),
+        true,
+      );
+      const register = phone.frames.map(parsedFrame).find((frame) => frame?.type === 'agent:register');
+      assert.equal(register?.device, paired.deviceId);
+      const answered = answerNext(phone.ws, phone.frames, 'mcp:get-page-snapshot');
+      const result = await bridge.sendAndWait({ type: 'mcp:get-page-snapshot', payload: {} }, { timeout: 2_000 });
+      assert.equal(result.success, true);
+      assert.equal((await answered).device, paired.deviceId);
+    } finally {
+      phone.ws.terminate();
+      await second.close();
+    }
   });
 
   test('a cable code is refused over the Wi-Fi listener and stays valid for the cable', async () => {
