@@ -24,6 +24,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - [x] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory (completed 2026-12-11)
 - [x] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind (completed 2026-12-11)
 - [x] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision (completed 2026-12-11)
+- [ ] **Phase 8: Wi-Fi pairing** - Pair and drive a phone on the same Wi-Fi with no cable, over a pinned TLS listener
 
 ## Phase Details
 
@@ -259,9 +260,34 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
 - [x] 07-02-PLAN.md
 **Research:** skip — documentation and a FAQ re-check at planning time. Not a Play phase.
 
+### Phase 8: Wi-Fi pairing
+
+**Goal:** A phone and a computer on the same Wi-Fi pair by QR and work with no cable. The phone dials a separate TLS listener and trusts only the certificate fingerprint carried in the QR. The hub stays loopback-only.
+**Mode:** mvp
+**Depends on**: Phase 7
+**Requirements**: TS-LAN
+**Success Criteria** (what must be TRUE):
+
+  1. fsb-mcp-server --phone starts the separate listener with TLS on port 7226 unless --no-lan is passed, and new WebSocketBridge({ host: '0.0.0.0' }) still throws BRIDGE_NON_LOOPBACK_BIND.
+  2. The listener refuses to start on a non-loopback host without TLS, and it drops a peer whose address is not private or loopback before the upgrade.
+  3. pair --phone prints a 60-second QR with purpose fsb-device-lan, a wss:// dial on a private IPv4 address, and the certificate's SHA-256 fingerprint; --usb still prints the loopback QR.
+  4. The phone accepts that QR only for a private IPv4 wss:// dial with a well-formed fingerprint, completes TLS only when the server certificate matches the fingerprint, and never opens a Wi-Fi dial without one.
+  5. A phone attached through the listener receives calls when another process owns port 7225, and it reconnects with device:auth over the same pinned TLS after the server restarts.
+  6. If no phone or emulator is available for the end-to-end check, that gap is logged in android/DEVICE-GAP.md and the automated checks still pass.
+
+**Plans:** 0 plans
+
+Plans:
+
+- [ ] TBD (run /gsd-plan-phase 8 to break down)
+
+**Research:** skip — the approved implementation plan names the files, the QR format, and the tests.
+
+Relay fallback when Wi-Fi fails, automatic discovery after an address change, and a cable-free first install are not in this phase.
+
 ## Coverage
 
-129/129 v1 requirements mapped to exactly one phase. Unmapped: 0. No v2. No eighth phase.
+129/129 v1 requirements mapped to exactly one phase. Unmapped: 0. No v2. Phase 8 was added after the integration audit to close TS-LAN.
 
 | Phase | Count | Closes |
 |-------|------:|--------|
@@ -272,8 +298,9 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
+| 8. Wi-Fi pairing | 0/0 | Not planned | - |
 
-Split work, not a second mapping: TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
+Split work, not a second mapping: The separate listener for TS-LAN is proven in Phase 2; that ID closes in Phase 8, when the listener starts in production and the phone dials it. TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 
 ### Open integration gaps
 
@@ -282,7 +309,7 @@ The GSD integration audit reopened Phase 2 for the cable-free LAN entry point an
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -293,3 +320,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
+| 8. Wi-Fi pairing | 0/0 | Not planned | - |

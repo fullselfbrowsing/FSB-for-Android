@@ -227,7 +227,7 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TS-BRIDGE | Phase 2 | Complete |
 | TS-NEARBY | Phase 3 | Complete |
 | TS-QR | Phase 3 | Complete |
-| TS-LAN | Phase 2 | Pending |
+| TS-LAN | Phase 8 | Pending |
 | TS-SERVICE | Phase 3 | Complete |
 | TS-RECORDER | Phase 3 | Complete |
 | TS-NOGO | Phase 3 | Complete |

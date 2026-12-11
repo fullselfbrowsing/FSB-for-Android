@@ -35,7 +35,7 @@ Progress: [███████░░░] 71%
 
 **Current Phase:** 2
 **Current Phase Name:** Hub seam
-**Total Phases:** 7
+**Total Phases:** 8
 
 ## Performance Metrics
 
@@ -73,6 +73,10 @@ Progress: [███████░░░] 71%
 - Do not push or open a pull request to fullselfbrowsing/FSB. All code stays in this repository.
 - Design source is FSB PR #173, "While We Were Here." Tokens only. Not that PR's product behavior.
 - Relay is the existing Fly app fsb-server. Do not create a Fly app. This run does not fly deploy.
+
+### Roadmap Evolution
+
+- Phase 8 added: Wi-Fi pairing. Closes TS-LAN with a TLS listener the phone pins by certificate fingerprint, a Wi-Fi QR from pair --phone, and the Android allowlist for a private wss:// dial.
 
 ### Pending Todos
 
