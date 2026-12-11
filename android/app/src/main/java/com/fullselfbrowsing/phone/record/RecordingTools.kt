@@ -17,11 +17,26 @@ internal class RecordingTools(
     private val blocked: () -> Boolean,
     private val paused: () -> Boolean,
     private val showGate: () -> Unit,
+    private val progress: (String) -> Unit = {},
     private val perform: (ReplayStep, () -> Boolean) -> Boolean,
 ) {
     private val approval = ReplayApproval(gate)
     private val main = Handler(Looper.getMainLooper())
     val busy get() = approval.busy
+
+    @Volatile private var localRequestId: String? = null
+
+    fun reviewFromPhone(id: String): HandleResult {
+        if (blocked() || gate.isPending || busy) return fail("recording_unavailable")
+        val callId = java.util.UUID.randomUUID().toString()
+        localRequestId = callId
+        return request(id, callId).also { if (!it.hold) localRequestId = null }
+    }
+
+    private fun reply(request: ReplayRequest, result: HandleResult) {
+        if (request.requestId == localRequestId) localRequestId = null
+        else bridge().sendResult(request.requestId, result, request.generation)
+    }
 
     fun handle(raw: String): HandleResult? {
         val type = EnvelopeCodec.field(raw, "type")
@@ -83,7 +98,7 @@ internal class RecordingTools(
         val resolution = approval.resolve(approved) ?: return true
         val request = resolution.request
         if (!resolution.approved) {
-            bridge().sendResult(request.requestId, fail("replay_not_approved"), request.generation)
+            reply(request, fail("replay_not_approved"))
             return true
         }
         Thread({ execute(request) }, "fsb-replay").start()
@@ -104,6 +119,7 @@ internal class RecordingTools(
             val steps = request.session.steps
             while (completed < steps.size && allowed()) {
                 val step = steps[completed]
+                progress("Replay · Step ${completed + 1} of ${steps.size}")
                 if (!step.automatic || !perform(step, ::allowed)) break
                 completed += 1
             }
@@ -116,8 +132,13 @@ internal class RecordingTools(
         } catch (_: Exception) {
             HandleResult(false, "replay_interrupted", mapOf("completedSteps" to completed))
         }
+        if (bridge().connectionGeneration == request.generation) progress(when {
+            result.success -> "Replay complete"
+            result.errorCode == "manual_entry_required" -> "Replay stopped · Continue on the phone"
+            else -> "Replay interrupted"
+        })
         approval.finish(request)
-        bridge().sendResult(request.requestId, result, request.generation)
+        reply(request, result)
     }
 
     companion object {

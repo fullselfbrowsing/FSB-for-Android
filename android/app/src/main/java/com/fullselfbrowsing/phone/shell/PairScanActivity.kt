@@ -3,6 +3,8 @@ package com.fullselfbrowsing.phone.shell
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -14,20 +16,18 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.fullselfbrowsing.phone.bridge.PairingPayload
@@ -43,7 +43,7 @@ class PairScanActivity : ComponentActivity() {
     private var cameraGranted by mutableStateOf(false)
     private var scanStatus by mutableStateOf("")
     private var finishedScan = false
-    private var permissionResultReceived = false
+    private var permissionResultReceived by mutableStateOf(false)
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionResultReceived = true
         if (hasWindowFocus()) awaitingCameraPermission = false
@@ -59,22 +59,39 @@ class PairScanActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             FsbProductTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(24.dp)) {
-                        Text("Scan pairing QR", style = MaterialTheme.typography.titleLarge)
-                        if (cameraGranted) {
-                            if (scanStatus.isNotEmpty()) Text(scanStatus)
-                            AndroidView(
-                                factory = { PreviewView(this@PairScanActivity).also(::bindCamera) },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Text("The camera reads the pairing code from your computer.")
-                            Button(onClick = { requestCamera() }) {
-                                Text("Allow camera")
+                Page {
+                    Hero("Scan pairing ", "QR")
+                    Text("The camera reads the pairing code from your computer.", color = colors.onSurfaceVariant)
+                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(Color.Black)) {
+                        if (cameraGranted) AndroidView(factory = {
+                            PreviewView(this@PairScanActivity).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }.also(::bindCamera)
+                        }, modifier = Modifier.fillMaxSize())
+                        val position = if (cameraGranted && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                            rememberInfiniteTransition().animateFloat(.19f, .81f,
+                                infiniteRepeatable(tween(1800), RepeatMode.Reverse)).value
+                        } else .5f
+                        Canvas(Modifier.fillMaxSize()) {
+                            val a = size.width * .16f
+                            val b = size.width - a
+                            val len = size.width * .11f
+                            for (x in listOf(a, b)) for (y in listOf(a, b)) {
+                                drawLine(Color.White, Offset(x,y), Offset(x + if (x == a) len else -len,y), 3.dp.toPx())
+                                drawLine(Color.White, Offset(x,y), Offset(x,y + if (y == a) len else -len), 3.dp.toPx())
                             }
+                            drawLine(orange, Offset(a, size.height * position), Offset(b, size.height * position), 2.dp.toPx())
                         }
                     }
+                    if (scanStatus.isNotEmpty()) Text(scanStatus)
+                    if (!cameraGranted) {
+                        val needsSettings = permissionResultReceived && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+                        Primary(if (needsSettings) "Open camera permission settings" else "Allow camera") {
+                            if (needsSettings) startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                            else requestCamera()
+                        }
+                    }
+                    Panel { Text("IN YOUR TERMINAL", fontFamily = mono); Text("fsb-mcp-server --phone", fontFamily = mono)
+                        Text("The code expires in about 60 seconds.") }
+                    Secondary("Cancel") { finish() }
                 }
             }
         }
@@ -97,6 +114,7 @@ class PairScanActivity : ComponentActivity() {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
     private fun bindCamera(view: PreviewView) {
         val provider = ProcessCameraProvider.getInstance(this)
         provider.addListener({
@@ -122,6 +140,11 @@ class PairScanActivity : ComponentActivity() {
                 camera.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
             }.onFailure { scanStatus = "Could not start the camera." }
         }, mainExecutor)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     }
 
     override fun onStart() {

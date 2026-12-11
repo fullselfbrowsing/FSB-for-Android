@@ -35,6 +35,8 @@ class BridgeClient(
     var phoneToolHandler: ((String) -> HandleResult?)? = null
     var privateSurfaceVisible: () -> Boolean = { false }
     var screenGuard: () -> String? = { null }
+    var onAuthSocketOpened: () -> Unit = {}
+    var onPaired: () -> Unit = {}
     var onDisconnected: () -> Unit = {}
     var onConfirmation: ((String) -> Unit)? = null
     var onRefusal: ((String) -> Unit)? = null
@@ -207,6 +209,12 @@ class BridgeClient(
         taskHandles.clear()
         val previous = socket
         val opened = sockets.open(url, origin, firstFrame, object : SocketEvents {
+            override fun onOpen(webSocket: WebSocket) {
+                withSession(generation) {
+                    if (pairingPurpose == null && webSocket === socket) onAuthSocketOpened()
+                }
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (webSocket === socket && !terminated) accept(webSocket, text, url, pairingPurpose, generation)
             }
@@ -237,6 +245,7 @@ class BridgeClient(
             withSession(generation) {
                 store.write(secret, deviceId, expires, dial, pairingPurpose)
                 sessionPurpose = pairingPurpose
+                onPaired()
                 openAuth(deviceId, secret)
             }
             return
@@ -398,6 +407,7 @@ class HandleResult(
 )
 
 interface SocketEvents {
+    fun onOpen(webSocket: WebSocket) {}
     fun onMessage(webSocket: WebSocket, text: String)
     fun onClosed(webSocket: WebSocket)
 }
@@ -417,7 +427,7 @@ class OkHttpDeviceSocket : DeviceSocket {
         }.build()
         return client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(firstFrame)
+                if (webSocket.send(firstFrame)) events.onOpen(webSocket)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {

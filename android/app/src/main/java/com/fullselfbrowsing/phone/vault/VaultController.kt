@@ -86,7 +86,7 @@ internal class VaultController(
         main.postDelayed({ finish(fill, "vault_timed_out") }, (fill.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
         if (fill.entry.kind == VaultKind.Card) {
             fill.waitingForApproval = true
-            gate.open("use_payment_method", fill.target.app, fill.input.ref)
+            gate.open("use_payment_method", fill.target.app, fill.input.ref, fill.entry.masked)
             try {
                 showGate()
             } catch (_: RuntimeException) {
@@ -227,6 +227,7 @@ internal class VaultController(
             val result = if (error == null) {
                 HandleResult(true, null, mapOf("filled" to true))
             } else failure(error)
+            service.badge.finish(if (error == null) "Saved field filled" else "Vault fill stopped", error == null)
             service.bridge.sendResult(fill.replyId, result, fill.generation)
         }
     }

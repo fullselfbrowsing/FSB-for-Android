@@ -78,7 +78,16 @@ class SafetySupervisor(
         }
         val effect = action.effect ?: EffectClassifier.classify(action.nodeLabel, action.tool)
         if (effect != Effect.Ordinary) {
-            gate.open(action.tool, action.packageName, action.ref, action.confirmationDetails)
+            val description = action.confirmationDetails ?: when (effect) {
+                Effect.Send -> "Send this message?"
+                Effect.Purchase -> "Approve this purchase?"
+                Effect.Delete -> "Approve this deletion?"
+                Effect.AccountChange -> "Allow this account change?"
+                Effect.Install -> "Allow this installation?"
+                Effect.PermissionGrant -> "Allow this permission change?"
+                else -> "Review the requested action on your phone."
+            }
+            gate.open(action.tool, action.packageName, action.ref, description)
             return Decision.refuse("confirmation_pending")
         }
         if (isMutating(action.tool)) sink()

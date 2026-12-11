@@ -27,6 +27,10 @@ internal data class ReplayStep(
         .apply { resourceId?.let { put("resourceId", it) } }
 }
 
+internal data class RecordedSessionSummary(
+    val id: String, val recordedAt: Long, val status: String?, val packageName: String, val actionCount: Int?,
+)
+
 internal class ReplayJournal(
     private val file: File,
     private val seal: ReplaySeal,
@@ -89,14 +93,17 @@ internal class ReplayJournal(
     }
 
     @Synchronized
-    fun list(limit: Int): List<Map<String, Any?>> = records.asReversed().take(limit.coerceIn(0, MAX_SESSIONS)).mapNotNull {
-        val manifest = it.optJSONObject("manifest") ?: return@mapNotNull null
-        mapOf(
-            "sessionId" to manifest.optString("sessionId"),
-            "recordedAt" to manifest.optLong("recordedAt"),
-            "status" to manifest.optJSONObject("outcome")?.optString("status"),
-            "actionCount" to manifest.optJSONArray("steps")?.length(),
-        )
+    fun summaries(limit: Int = MAX_SESSIONS): List<RecordedSessionSummary> =
+        records.asReversed().take(limit.coerceIn(0, MAX_SESSIONS)).mapNotNull {
+            val manifest = it.optJSONObject("manifest") ?: return@mapNotNull null
+            val steps = manifest.optJSONArray("steps")
+            RecordedSessionSummary(manifest.optString("sessionId"), manifest.optLong("recordedAt"),
+                manifest.optJSONObject("outcome")?.optString("status"),
+                steps?.optJSONObject(0)?.optString("package").orEmpty(), steps?.length())
+        }
+
+    fun list(limit: Int): List<Map<String, Any?>> = summaries(limit).map {
+        mapOf("sessionId" to it.id, "recordedAt" to it.recordedAt, "status" to it.status, "actionCount" to it.actionCount)
     }
 
     @Synchronized
