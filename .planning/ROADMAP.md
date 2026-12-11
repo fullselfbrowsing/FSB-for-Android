@@ -310,12 +310,12 @@ Relay fallback when Wi-Fi fails, automatic discovery after an address change, an
   5. replay_session and get_session_replay are absent on the phone (TOOL_ABSENT), the approve-and-execute replay code is gone, and list_sessions, get_session_detail, and get_logs still work, including for rows written before this phase.
   6. Each Sessions row offers Watch and Delete. Playback cannot tap, type, or send, and the same playback time shows the same frame after a seek or a speed change.
 
-**Plans:** 1/3 plans executed
+**Plans:** 2/3 plans executed
 
 Plans:
 
 - [x] 09-01-PLAN.md — Remove the action replay from the phone and take the two replay tools off the phone surface
-- [ ] 09-02-PLAN.md — Capture and store: shared overlay painter, quiet capture frame, screenshot gate, recording store with caps, recorder wired into the service
+- [x] 09-02-PLAN.md — Capture and store: shared overlay painter, quiet capture frame, screenshot gate, recording store with caps, recorder wired into the service
 - [ ] 09-03-PLAN.md — Storyboard, the look-only player, the Sessions rows, requirements and documents
 
 **UI hint**: yes
@@ -337,7 +337,7 @@ Screen video, MediaProjection, fetching a recording from the terminal, export to
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
 | 8. Wi-Fi pairing | 3/3 | Complete    | 2026-12-11 |
-| 9. Session playback | 1/3 | In Progress|  |
+| 9. Session playback | 2/3 | In Progress|  |
 
 Split work, not a second mapping: The separate listener for TS-LAN is proven in Phase 2; that ID closes in Phase 8, when the listener starts in production and the phone dials it. TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 
