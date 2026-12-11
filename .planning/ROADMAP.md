@@ -24,7 +24,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - [x] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory (completed 2026-12-11)
 - [x] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind (completed 2026-12-11)
 - [x] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision (completed 2026-12-11)
-- [ ] **Phase 8: Wi-Fi pairing** - Pair and drive a phone on the same Wi-Fi with no cable, over a pinned TLS listener
+- [x] **Phase 8: Wi-Fi pairing** - Pair and drive a phone on the same Wi-Fi with no cable, over a pinned TLS listener (completed 2026-12-11)
 
 ## Phase Details
 
@@ -275,7 +275,7 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
   5. A phone attached through the listener receives calls when another process owns port 7225, and it reconnects with device:auth over the same pinned TLS after the server restarts.
   6. If no phone or emulator is available for the end-to-end check, that gap is logged in android/DEVICE-GAP.md and the automated checks still pass.
 
-**Plans:** 2/3 plans executed
+**Plans:** 3/3 plans complete
 
 Plans:
 **Wave 1**
@@ -288,7 +288,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 08-03-PLAN.md — Installer ends on the Wi-Fi code, documentation, full verification, and the device record
+- [x] 08-03-PLAN.md — Installer ends on the Wi-Fi code, documentation, full verification, and the device record
 
 **Research:** skip — the approved implementation plan names the files, the QR format, and the tests.
 
@@ -307,7 +307,7 @@ Relay fallback when Wi-Fi fails, automatic discovery after an address change, an
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
-| 8. Wi-Fi pairing | 2/3 | In Progress|  |
+| 8. Wi-Fi pairing | 3/3 | Complete    | 2026-12-11 |
 
 Split work, not a second mapping: The separate listener for TS-LAN is proven in Phase 2; that ID closes in Phase 8, when the listener starts in production and the phone dials it. TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 

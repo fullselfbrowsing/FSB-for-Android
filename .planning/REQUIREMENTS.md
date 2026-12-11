@@ -45,7 +45,7 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TS-BRIDGE**: The hub accepts fsb-device:// identities, keeps the Chrome slot, maps deviceClients, stamps device from the server, and authenticates a device socket before any forward traffic. The loopback constructor still throws on a non-loopback bind.
 - [x] **TS-NEARBY**: install --phone performs adb install, adb reverse tcp:7225 tcp:7225, and QR pairing. A coding agent can complete launcher to messaging app to calendar over stdio when a device or emulator is available. If it is not, the gap is logged and the phase still exits.
 - [x] **TS-QR**: A first pairing prints a single-use QR in the terminal and on any surface that already exists. The QR expires in 60 seconds. The binding lasts 60 days, or until revoke, wipe, or cache clear.
-- [ ] **TS-LAN**: A cable-free nearby phone enters through a separate authenticated listener that injects a socket. The hub itself stays loopback-only.
+- [x] **TS-LAN**: A cable-free nearby phone enters through a separate authenticated listener that injects a socket. The hub itself stays loopback-only.
 - [x] **TS-SERVICE**: The app is a Kotlin AccessibilityService, min SDK 30, with the flags the architecture names, never isAccessibilityTool. type_text tries ACTION_SET_TEXT, then the service InputConnection on API 33+. API 30–32 failure is a typed error, not a per-key tap.
 - [x] **TS-RECORDER**: complete_task, partial_task, and fail_task close a session with the existing agent-scoped fields. Message bodies from messaging apps are not retained.
 - [x] **TS-NOGO**: Banking, payments, authenticators, SMS, email, password managers, health, children's apps, Settings grant pages, the permission controller, and the package installer are refused at execution time.
@@ -227,7 +227,7 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TS-BRIDGE | Phase 2 | Complete |
 | TS-NEARBY | Phase 3 | Complete |
 | TS-QR | Phase 3 | Complete |
-| TS-LAN | Phase 8 | Pending |
+| TS-LAN | Phase 8 | Complete |
 | TS-SERVICE | Phase 3 | Complete |
 | TS-RECORDER | Phase 3 | Complete |
 | TS-NOGO | Phase 3 | Complete |
