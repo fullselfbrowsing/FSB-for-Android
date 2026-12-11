@@ -19,17 +19,19 @@ export type DeviceResult = {
   payload?: Record<string, unknown>;
 };
 
-type PairToken = { expiresAt: number; displayName: string };
+type PairToken = { expiresAt: number; displayName: string; ownerId: string };
 type Binding = {
   deviceId: string;
   secret: string;
   expiresAt: number;
   displayName: string;
+  ownerId: string;
   socket?: DeviceSocket;
 };
 
 type Waiter = {
   bindingId: string;
+  socket: DeviceSocket;
   wrote: boolean;
   resolve: (result: DeviceResult) => void;
 };
@@ -39,10 +41,14 @@ const bindings = new Map<string, Binding>();
 const secretToDevice = new Map<string, string>();
 const waiters = new Map<string, Waiter>();
 
-export function mintPairingToken(now = Date.now(), displayName = 'agent.example'): { token: string; expiresAt: number; displayName: string } {
+export function mintPairingToken(ownerId: string, displayName: string, now = Date.now()): { token: string; expiresAt: number; displayName: string } {
+  if (!ownerId) throw new Error('pairing owner required');
+  for (const [token, record] of pairTokens) {
+    if (now > record.expiresAt) pairTokens.delete(token);
+  }
   const token = randomBytes(32).toString('base64url');
   const expiresAt = now + pairTtlMs;
-  pairTokens.set(token, { expiresAt, displayName });
+  pairTokens.set(token, { expiresAt, displayName, ownerId });
   return { token, expiresAt, displayName };
 }
 
@@ -55,7 +61,7 @@ export function consumePairingToken(token: string, now = Date.now()):
   const deviceId = randomUUID();
   const secret = randomBytes(32).toString('base64url');
   const expiresAt = now + bindingTtlMs;
-  bindings.set(deviceId, { deviceId, secret, expiresAt, displayName: record.displayName });
+  bindings.set(deviceId, { deviceId, secret, expiresAt, displayName: record.displayName, ownerId: record.ownerId });
   secretToDevice.set(secret, deviceId);
   return { ok: true, deviceId, secret, expiresAt };
 }
@@ -89,11 +95,9 @@ function secretsMatch(left: string, right: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-function disconnect(bindingId: string): void {
-  const binding = bindings.get(bindingId);
-  if (binding) binding.socket = undefined;
+function settleDisconnected(bindingId: string, socket: DeviceSocket): void {
   for (const [id, waiter] of waiters) {
-    if (waiter.bindingId !== bindingId) continue;
+    if (waiter.bindingId !== bindingId || waiter.socket !== socket) continue;
     waiters.delete(id);
     waiter.resolve({
       success: false,
@@ -104,12 +108,18 @@ function disconnect(bindingId: string): void {
 }
 
 function attach(binding: Binding, socket: DeviceSocket): void {
+  const previous = binding.socket;
   binding.socket = socket;
+  if (previous && previous !== socket) {
+    settleDisconnected(binding.deviceId, previous);
+    previous.close(1000, 'replaced');
+  }
   socket.on('message', (data) => {
+    if (binding.socket !== socket) return;
     const frame = parseFrame(textOf(data));
     if (!frame?.id || (frame.type !== 'mcp:result' && frame.type !== 'mcp:error')) return;
     const waiter = waiters.get(frame.id);
-    if (!waiter) return;
+    if (!waiter || waiter.bindingId !== binding.deviceId || waiter.socket !== socket) return;
     waiters.delete(frame.id);
     const innerOk = frame.payload.success !== false;
     waiter.resolve({
@@ -118,7 +128,10 @@ function attach(binding: Binding, socket: DeviceSocket): void {
       payload: frame.payload,
     });
   });
-  socket.on('close', () => disconnect(binding.deviceId));
+  socket.on('close', () => {
+    if (binding.socket === socket) binding.socket = undefined;
+    settleDisconnected(binding.deviceId, socket);
+  });
 }
 
 export function bindDeviceSocket(socket: DeviceSocket, upgradeOrigin?: string): void {
@@ -173,16 +186,16 @@ export function bindDeviceSocket(socket: DeviceSocket, upgradeOrigin?: string): 
   });
 }
 
-export function currentBindingId(now = Date.now()): string | undefined {
-  const live = [...bindings.values()].filter((binding) => (
-    binding.socket && binding.socket.readyState === openState && binding.expiresAt > now
-  ));
-  if (live.length !== 1) return undefined;
-  return live[0].deviceId;
+export function currentBindingId(ownerId: string, now = Date.now()): string | undefined {
+  const owned = [...bindings.values()].filter((binding) => binding.ownerId === ownerId && binding.expiresAt > now);
+  const live = owned.filter((binding) => binding.socket?.readyState === openState);
+  if (live.length === 1) return live[0].deviceId;
+  if (live.length === 0 && owned.length === 1) return owned[0].deviceId;
+  return undefined;
 }
 
-export function listBindings(now = Date.now()): Array<{ deviceId: string; displayName: string; connected: boolean; expiresAt: number }> {
-  return [...bindings.values()].map((binding) => ({
+export function listBindings(ownerId: string, now = Date.now()): Array<{ deviceId: string; displayName: string; connected: boolean; expiresAt: number }> {
+  return [...bindings.values()].filter((binding) => binding.ownerId === ownerId && binding.expiresAt > now).map((binding) => ({
     deviceId: binding.deviceId,
     displayName: binding.displayName,
     connected: Boolean(binding.socket && binding.socket.readyState === openState && binding.expiresAt > now),
@@ -190,25 +203,29 @@ export function listBindings(now = Date.now()): Array<{ deviceId: string; displa
   }));
 }
 
-export function revokeBinding(deviceId: string): boolean {
+export function revokeBinding(ownerId: string, deviceId: string): boolean {
   const binding = bindings.get(deviceId);
-  if (!binding) return false;
-  binding.socket?.close(1000, 'revoked');
+  if (!binding || binding.ownerId !== ownerId) return false;
+  const socket = binding.socket;
+  binding.socket = undefined;
   secretToDevice.delete(binding.secret);
   bindings.delete(deviceId);
-  disconnect(deviceId);
+  if (socket) {
+    settleDisconnected(deviceId, socket);
+    socket.close(1000, 'revoked');
+  }
   return true;
 }
 
-export function livePairingQr(port: number, now = Date.now()): string | null {
+export function livePairingQr(ownerId: string, dial: string, now = Date.now()): string | null {
   for (const [token, record] of pairTokens) {
-    if (now > record.expiresAt) continue;
+    if (record.ownerId !== ownerId || now > record.expiresAt) continue;
     return JSON.stringify({
       v: 1,
       purpose: 'fsb-device-relay',
       token,
       exp: record.expiresAt,
-      dial: `ws://127.0.0.1:${port}/device`,
+      dial,
       name: record.displayName,
     });
   }
@@ -217,9 +234,13 @@ export function livePairingQr(port: number, now = Date.now()): string | null {
 
 export function notifyDevice(bindingId: string, type: string, payload: Record<string, unknown>): boolean {
   const binding = bindings.get(bindingId);
-  if (!binding?.socket || binding.socket.readyState !== openState) return false;
-  binding.socket.send(JSON.stringify({ id: randomUUID(), type, payload }));
-  return true;
+  if (!binding?.socket || binding.socket.readyState !== openState || binding.expiresAt <= Date.now()) return false;
+  try {
+    binding.socket.send(JSON.stringify({ id: randomUUID(), type, payload }));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function dispatchFrame(input: {
@@ -229,7 +250,8 @@ export function dispatchFrame(input: {
   payload: Record<string, unknown>;
 }): Promise<DeviceResult> {
   const binding = bindings.get(input.bindingId);
-  if (!binding?.socket || binding.socket.readyState !== openState) {
+  const socket = binding?.socket;
+  if (!binding || !socket || socket.readyState !== openState || binding.expiresAt <= Date.now()) {
     return Promise.resolve({ success: false, errorCode: 'device_disconnected', mayHaveExecuted: false });
   }
   return new Promise((resolve) => {
@@ -238,14 +260,14 @@ export function dispatchFrame(input: {
       waiters.delete(input.id);
       resolve(result);
     };
-    const waiter: Waiter = { bindingId: input.bindingId, wrote: false, resolve: finish };
+    const waiter: Waiter = { bindingId: input.bindingId, socket, wrote: false, resolve: finish };
     waiters.set(input.id, waiter);
     const timer = setTimeout(() => {
       if (!waiters.has(input.id)) return;
       finish({ success: false, errorCode: 'device_disconnected', mayHaveExecuted: waiter.wrote });
     }, 45_000);
     try {
-      binding.socket?.send(JSON.stringify({ id: input.id, type: input.type, payload: input.payload }));
+      socket.send(JSON.stringify({ id: input.id, type: input.type, payload: input.payload }));
       waiter.wrote = true;
     } catch {
       finish({ success: false, errorCode: 'device_disconnected', mayHaveExecuted: false });

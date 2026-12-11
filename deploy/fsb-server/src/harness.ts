@@ -6,6 +6,7 @@ import { acceptDeviceUpgrade } from './device-socket.ts';
 import { attachFrontDoor } from './front-door.ts';
 import { attachPhonePage } from './phone-page.ts';
 import { attachAuthorization } from './oauth.ts';
+import { relayUrls } from './relay-urls.ts';
 
 export type Harness = {
   url: string;
@@ -34,7 +35,8 @@ function rejectUpgrade(socket: Duplex, status: number): void {
   socket.destroy();
 }
 
-export async function startHarness(): Promise<Harness> {
+export async function startHarness(options: { publicOrigin?: URL } = {}): Promise<Harness> {
+  if (options.publicOrigin) relayUrls(options.publicOrigin);
   const logs: string[] = [];
   const app = express();
   app.disable('x-powered-by');
@@ -48,9 +50,12 @@ export async function startHarness(): Promise<Harness> {
   });
 
   const server = createServer(app);
+  const deviceConnections = new Set<Duplex>();
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === '/device') {
+      deviceConnections.add(socket);
+      socket.once('close', () => deviceConnections.delete(socket));
       acceptDeviceUpgrade(req, socket, head, url);
       return;
     }
@@ -71,9 +76,10 @@ export async function startHarness(): Promise<Harness> {
     throw new Error('harness must bind 127.0.0.1');
   }
 
-  const authorization = attachAuthorization(app, info.port);
-  attachFrontDoor(app, info.port);
-  attachPhonePage(app, info.port);
+  const origin = options.publicOrigin ?? info.port;
+  const authorization = attachAuthorization(app, origin);
+  attachFrontDoor(app, origin);
+  attachPhonePage(app, origin);
   for (const path of jsonPaths) {
     app.all(path, jsonUnauthorized);
   }
@@ -86,6 +92,7 @@ export async function startHarness(): Promise<Harness> {
     close: () =>
       new Promise((resolve, reject) => {
         authorization.close();
+        for (const socket of deviceConnections) socket.destroy();
         server.close((error) => (error ? reject(error) : resolve()));
       }),
   };

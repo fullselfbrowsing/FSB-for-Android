@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   McpServer,
   OAuthError,
@@ -13,16 +13,17 @@ import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '
 import express, { type Express, type Request, type Response } from 'express';
 import { z } from 'zod/v4';
 import { verifier } from './oauth.ts';
+import { relayUrls } from './relay-urls.ts';
+import type { RelayCaller } from '../../../vendor/fsb/mcp/src/relay/idempotency.js';
 import { registerRemoteLongAction } from '../../../vendor/fsb/mcp/src/relay/long-action.js';
 
-const relayCall = new AsyncLocalStorage<{ handle: string }>();
+const relayCall = new AsyncLocalStorage<RelayCaller & { handle: string }>();
 
 type RelaySession = {
   transport: NodeStreamableHTTPServerTransport;
   server: McpServer;
+  ownerId: string;
 };
-
-const sessions = new Map<string, RelaySession>();
 
 export function buildRelayServer(): McpServer {
   const server = new McpServer({ name: 'fsb-phone', version: '0.0.0' });
@@ -41,11 +42,15 @@ export function buildRelayServer(): McpServer {
       },
       inputSchema: tool.inputSchema ? z.fromJSONSchema(tool.inputSchema) : z.looseObject({}),
     }, async (args) => {
-      const handle = relayCall.getStore()?.handle ?? randomUUID();
+      const caller = relayCall.getStore();
+      if (!caller) return {
+        content: [{ type: 'text', text: JSON.stringify({ success: false, errorCode: 'authentication_required' }) }],
+        isError: true,
+      };
       const input = { ...((args ?? {}) as Record<string, unknown>) };
       delete input.mcpReq;
       delete input.http;
-      const result = await tool.call(input, handle);
+      const result = await tool.call(input, caller.handle, caller);
       return {
         content: [{ type: 'text', text: JSON.stringify(result) }],
         isError: result.success === false,
@@ -60,11 +65,11 @@ function sessionIdOf(req: Request): string | undefined {
   return Array.isArray(header) ? header[0] : header;
 }
 
-async function handleLegacy(req: Request, res: Response): Promise<void> {
+async function handleLegacy(sessions: Map<string, RelaySession>, ownerId: string, req: Request, res: Response): Promise<void> {
   const sessionId = sessionIdOf(req);
   if (sessionId) {
     const existing = sessions.get(sessionId);
-    if (!existing) {
+    if (!existing || existing.ownerId !== ownerId) {
       res.status(404).type('application/json').json({ error: 'session_not_found' });
       return;
     }
@@ -76,7 +81,7 @@ async function handleLegacy(req: Request, res: Response): Promise<void> {
     sessionIdGenerator: () => randomUUID(),
     enableJsonResponse: true,
     onsessioninitialized(id: string) {
-      sessions.set(id, { transport, server });
+      sessions.set(id, { transport, server, ownerId });
     },
     onsessionclosed(id: string) {
       sessions.delete(id);
@@ -86,8 +91,9 @@ async function handleLegacy(req: Request, res: Response): Promise<void> {
   await transport.handleRequest(req, res, req.body);
 }
 
-export function attachFrontDoor(app: Express, port: number): void {
-  const mcpUrl = new URL(`http://127.0.0.1:${port}/mcp`);
+export function attachFrontDoor(app: Express, origin: number | URL): void {
+  const mcpUrl = new URL(relayUrls(origin).resource);
+  const sessions = new Map<string, RelaySession>();
   const metadata = getOAuthProtectedResourceMetadataUrl(mcpUrl);
   if (expressMetadataUrl(mcpUrl) !== metadata) {
     throw new Error('protected-resource metadata URL drifted');
@@ -110,20 +116,31 @@ export function attachFrontDoor(app: Express, port: number): void {
   const json = express.json({ limit: '1mb' });
 
   app.post('/mcp', json, auth, (req: Request, res: Response) => {
+    const ownerId = req.auth?.extra?.relayOwnerId;
+    if (typeof ownerId !== 'string' || !req.auth?.token) {
+      res.status(401).type('application/json').json({ error: 'invalid_token' });
+      return;
+    }
     const header = req.header('idempotency-key')?.trim();
+    if (header && header.length > 128) {
+      res.status(400).type('application/json').json({ error: 'invalid_idempotency_key' });
+      return;
+    }
     const body = req.body as { id?: unknown } | undefined;
     const bodyId = typeof body?.id === 'string' || typeof body?.id === 'number' ? String(body.id) : undefined;
     const handle = header || bodyId || randomUUID();
-    relayCall.run({ handle }, () => {
-      void routePost(req, res);
+    const tokenScope = createHash('sha256').update(req.auth.token).digest('base64url');
+    const invocationScope = header ? 'header' : JSON.stringify(['rpc', tokenScope, sessionIdOf(req) ?? '']);
+    relayCall.run({ handle, ownerId, invocationScope }, () => {
+      void routePost(ownerId, req, res);
     });
   });
 
-  async function routePost(req: Request, res: Response): Promise<void> {
+  async function routePost(ownerId: string, req: Request, res: Response): Promise<void> {
     try {
       const probe = await toWebRequest(req, req.body);
       if (await isLegacyRequest(probe)) {
-        await handleLegacy(req, res);
+        await handleLegacy(sessions, ownerId, req, res);
         return;
       }
       await modern(req, res, req.body);
@@ -137,10 +154,15 @@ export function attachFrontDoor(app: Express, port: number): void {
       }
     }
   }
-  app.get('/mcp', auth, (req: Request, res: Response) => {
-    void handleLegacy(req, res);
-  });
-  app.delete('/mcp', auth, (req: Request, res: Response) => {
-    void handleLegacy(req, res);
-  });
+  app.get('/mcp', auth, routeLegacy);
+  app.delete('/mcp', auth, routeLegacy);
+
+  function routeLegacy(req: Request, res: Response): void {
+    const ownerId = req.auth?.extra?.relayOwnerId;
+    if (typeof ownerId !== 'string') {
+      res.status(401).type('application/json').json({ error: 'invalid_token' });
+      return;
+    }
+    void handleLegacy(sessions, ownerId, req, res);
+  }
 }

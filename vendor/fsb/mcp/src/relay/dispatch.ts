@@ -3,7 +3,7 @@ import { normalizeRefSelector } from '../phone/ref-selector.js';
 import { PHONE_TOOLS, phoneToolRequest } from '../phone/parity-tools.js';
 import { PARAM_TRANSFORMS, TOOL_REGISTRY } from '../tools/schema-bridge.js';
 import { currentBindingId, dispatchFrame, type DeviceResult } from './device-hub.js';
-import { inflightCall, invocationKey, recall, remember, trackInflight } from './idempotency.js';
+import { fingerprintFrame, inflightCall, invocationKey, recall, remember, trackInflight, type RelayCaller } from './idempotency.js';
 
 const reads: Record<string, string> = {
   get_page_snapshot: 'mcp:get-page-snapshot',
@@ -17,25 +17,42 @@ export async function dispatchTool(
   name: string,
   args: Record<string, unknown>,
   handle: string,
+  caller?: RelayCaller,
+  readOnly = false,
 ): Promise<DeviceResult> {
-  const bindingId = currentBindingId() ?? 'disconnected';
-  const key = invocationKey(bindingId, handle);
-  const cached = recall(key);
-  if (cached) return cached;
-  const pending = inflightCall(key);
-  if (pending) return pending;
-  const call = trackInflight(key, send(bindingId, name, args));
-  const result = await call;
-  remember(key, result);
-  return result;
-}
-
-async function send(bindingId: string, name: string, args: Record<string, unknown>): Promise<DeviceResult> {
-  if (bindingId === 'disconnected') {
-    return { success: false, errorCode: 'device_disconnected', mayHaveExecuted: false };
-  }
+  if (!caller) return { success: false, errorCode: 'authentication_required' };
+  const bindingId = currentBindingId(caller.ownerId);
+  if (!bindingId) return { success: false, errorCode: 'device_disconnected', mayHaveExecuted: false };
   const frame = frameFor(name, args);
   if (!frame) return { success: false, errorCode: 'invalid_arguments', mayHaveExecuted: false };
+  if (readOnly) return send(bindingId, frame);
+
+  const signature = fingerprintFrame([name, frame]);
+  const key = invocationKey(caller, bindingId, handle);
+  const conflict = { success: false, errorCode: 'idempotency_conflict' };
+  const cached = recall(key);
+  if (cached) return cached.fingerprint === signature ? cached.result : conflict;
+  const pending = inflightCall(key);
+  if (pending) return pending.fingerprint === signature ? pending.call : conflict;
+  return trackInflight(key, signature, send(bindingId, frame).then((result) => {
+    if (result.errorCode !== 'device_disconnected' || result.mayHaveExecuted) {
+      remember(key, signature, replayReceipt(result));
+    }
+    return result;
+  }));
+}
+
+function replayReceipt(result: DeviceResult): DeviceResult {
+  return {
+    success: result.success,
+    ...(result.success ? {} : {
+      errorCode: result.errorCode === 'device_disconnected' ? result.errorCode : 'action_failed',
+    }),
+    mayHaveExecuted: result.mayHaveExecuted,
+  };
+}
+
+async function send(bindingId: string, frame: { type: string; payload: Record<string, unknown> }): Promise<DeviceResult> {
   const result = await dispatchFrame({
     bindingId,
     id: randomUUID(),

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { startHarness } from '../src/harness.ts';
-import { mintPairingToken } from '../../../vendor/fsb/mcp/src/relay/device-hub.ts';
 import { createRuntime } from '../../../vendor/fsb/mcp/src/runtime.ts';
 import { registerRemoteLongAction } from '../../../vendor/fsb/mcp/src/relay/long-action.ts';
-import { accessToken, modernToolCall } from './mcp-client.ts';
+import { accessToken, modernToolCall, pairingFor } from './mcp-client.ts';
 
 process.env.FSB_OIDC_COOKIE_KEYS = 'test-cookie-key-not-committed';
 
@@ -88,7 +87,8 @@ describe('remote long action', { concurrency: false }, () => {
     const harness = await startHarness();
     let phone: WebSocket | undefined;
     try {
-      const minted = mintPairingToken();
+      const token = await accessToken(harness);
+      const minted = await pairingFor(harness, token);
       phone = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
       const frames: string[] = [];
       const opened = new Promise<void>((resolve, reject) => {
@@ -116,7 +116,6 @@ describe('remote long action', { concurrency: false }, () => {
       });
       phone.send(JSON.stringify({ id: 'pair', type: 'device:pair', payload: { token: minted.token } }));
       await paired;
-      const token = await accessToken(harness);
       const first = await modernToolCall(harness, token, {
         name: 'run_task',
         arguments: { goal: 'open calendar' },
@@ -140,28 +139,37 @@ describe('remote long action', { concurrency: false }, () => {
       assert.equal(JSON.parse(secondBody).handle, handle);
       assert.equal(frames.filter((frame) => frame.includes('mcp:start-task')).length, 1);
 
-      const stopped = await modernToolCall(harness, token, {
-        name: 'stop_task',
-        arguments: { handle },
-        id: 23,
-      });
-      const stopBody = toolText(await stopped.text());
-      assert.equal(stopBody.toLowerCase().includes('success":false'), false);
-      assert.equal(frames.filter((frame) => frame.includes('mcp:execute-action')).length, 0);
-
       const status = await modernToolCall(harness, token, {
         name: 'get_task_status',
         arguments: { handle },
-        id: 24,
+        id: 23,
       });
       const statusBody = toolText(await status.text());
       assert.match(statusBody, /needs_provider/);
       assert.equal(statusBody.toLowerCase().includes('completed'), false);
 
+      const other = await accessToken(harness);
+      const refused = await modernToolCall(harness, other, {
+        name: 'stop_task',
+        arguments: { handle },
+        id: 24,
+      });
+      assert.match(toolText(await refused.text()), /handle_required/);
+      assert.equal(frames.filter((frame) => frame.includes('mcp:execute-action')).length, 0);
+
+      const stopped = await modernToolCall(harness, token, {
+        name: 'stop_task',
+        arguments: { handle },
+        id: 25,
+      });
+      assert.equal(JSON.parse(toolText(await stopped.text())).deviceNotified, true);
+      const stop = JSON.parse(frames.find((frame) => frame.includes('mcp:execute-action')) ?? '{}');
+      assert.deepEqual(stop.payload, { tool: 'stop_task', params: { handle } });
+
       const missing = await modernToolCall(harness, token, {
         name: 'stop_task',
         arguments: {},
-        id: 25,
+        id: 26,
       });
       const missingBody = toolText(await missing.text());
       assert.equal(missingBody.includes('"success":true'), false);

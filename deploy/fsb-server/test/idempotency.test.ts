@@ -4,8 +4,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { startHarness, type Harness } from '../src/harness.ts';
-import { mintPairingToken } from '../../../vendor/fsb/mcp/src/relay/device-hub.ts';
-import { accessToken, modernToolCall } from './mcp-client.ts';
+import { accessToken, modernToolCall, pairingFor } from './mcp-client.ts';
 
 process.env.FSB_OIDC_COOKIE_KEYS = 'test-cookie-key-not-committed';
 
@@ -34,7 +33,8 @@ describe('invocation idempotency', { concurrency: false }, () => {
   test('a pairing token is consumed once and a device secret is not an MCP token', async () => {
     const harness = await startHarness();
     try {
-      const minted = mintPairingToken();
+      const mcp = await accessToken(harness);
+      const minted = await pairingFor(harness, mcp);
       const first = await pair(harness, minted.token);
       const paired = JSON.parse(first.paired) as { type?: string; payload?: { deviceId?: string; secret?: string; expiresAt?: number } };
       assert.equal(paired.type, 'device:paired');
@@ -55,7 +55,6 @@ describe('invocation idempotency', { concurrency: false }, () => {
       });
       assert.equal(await rejected, false);
 
-      const mcp = await accessToken(harness);
       const deviceBearer = await fetch(`${harness.url}/mcp`, {
         method: 'POST',
         headers: {
@@ -94,8 +93,8 @@ describe('invocation idempotency', { concurrency: false }, () => {
   test('the same handle does not gesture twice and a new id may', async () => {
     const harness = await startHarness();
     try {
-      const phone = await answeringPhone(harness);
       const token = await accessToken(harness);
+      const phone = await answeringPhone(harness, token);
       const first = await modernToolCall(harness, token, {
         name: 'click',
         arguments: { ref: 'e1' },
@@ -103,7 +102,9 @@ describe('invocation idempotency', { concurrency: false }, () => {
         idempotencyKey: 'same-handle',
       });
       assert.equal(first.status, 200);
-      const firstResult = toolResult(await first.text());
+      const firstResult = JSON.parse(toolResult(await first.text()));
+      assert.equal(firstResult.success, true);
+      assert.match(firstResult.payload.snapshot, /view-only example/);
       assert.equal(phone.frames.length, 1);
 
       const second = await modernToolCall(harness, token, {
@@ -112,16 +113,70 @@ describe('invocation idempotency', { concurrency: false }, () => {
         id: 12,
         idempotencyKey: 'same-handle',
       });
-      const secondResult = toolResult(await second.text());
+      const secondResult = JSON.parse(toolResult(await second.text()));
       assert.equal(phone.frames.length, 1);
-      assert.equal(secondResult, firstResult);
+      assert.deepEqual(secondResult, { success: true });
+
+      const conflict = await modernToolCall(harness, token, {
+        name: 'click',
+        arguments: { ref: 'e2' },
+        id: 13,
+        idempotencyKey: 'same-handle',
+      });
+      assert.match(toolResult(await conflict.text()), /idempotency_conflict/);
+      assert.equal(phone.frames.length, 1);
 
       const third = await modernToolCall(harness, token, {
         name: 'click',
         arguments: { ref: 'e1' },
-        id: 13,
+        id: 14,
       });
       await third.text();
+      assert.equal(phone.frames.length, 2);
+      phone.socket.close();
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('separate valid grants for one client route only to their own paired phones', async () => {
+    const harness = await startHarness();
+    try {
+      const first = await accessToken(harness);
+      const phoneA = await answeringPhone(harness, first);
+      const second = await accessToken(harness);
+      const request = { name: 'click', arguments: { ref: 'e1' }, id: 11, idempotencyKey: 'shared-key' };
+      const beforePairing = await modernToolCall(harness, second, request);
+      assert.match(toolResult(await beforePairing.text()), /device_disconnected/);
+      assert.equal(phoneA.frames.length, 0);
+
+      const phoneB = await answeringPhone(harness, second);
+      const responseA = await modernToolCall(harness, first, request);
+      assert.equal(JSON.parse(toolResult(await responseA.text())).success, true);
+      assert.equal(phoneA.frames.length, 1);
+      assert.equal(phoneB.frames.length, 0);
+      const responseB = await modernToolCall(harness, second, request);
+      assert.equal(JSON.parse(toolResult(await responseB.text())).success, true);
+      assert.equal(phoneA.frames.length, 1);
+      assert.equal(phoneB.frames.length, 1);
+      phoneA.socket.close();
+      phoneB.socket.close();
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('screen reads do not replay payloads across calls', async () => {
+    const harness = await startHarness();
+    try {
+      const token = await accessToken(harness);
+      const phone = await answeringPhone(harness, token);
+      const request = { name: 'get_page_snapshot', arguments: {}, id: 201, idempotencyKey: 'same-screen-read' };
+      const first = await modernToolCall(harness, token, request);
+      const firstResult = JSON.parse(toolResult(await first.text()));
+      const second = await modernToolCall(harness, token, { ...request, id: 202 });
+      const secondResult = JSON.parse(toolResult(await second.text()));
+      assert.notEqual(firstResult.payload.echoed, secondResult.payload.echoed);
       assert.equal(phone.frames.length, 2);
       phone.socket.close();
     } finally {
@@ -132,8 +187,8 @@ describe('invocation idempotency', { concurrency: false }, () => {
   test('remote vault fill sends only opaque IDs and refs on the device socket', async () => {
     const harness = await startHarness();
     try {
-      const phone = await answeringPhone(harness);
       const token = await accessToken(harness);
+      const phone = await answeringPhone(harness, token);
       const id = '4881612a-a2f0-4c82-8cdf-3b0c2ff7e232';
       const call = await modernToolCall(harness, token, {
         name: 'fill_credential',
@@ -155,8 +210,8 @@ describe('invocation idempotency', { concurrency: false }, () => {
   test('remote capability invoke preserves the device contract without model approval', async () => {
     const harness = await startHarness();
     try {
-      const phone = await answeringPhone(harness);
       const token = await accessToken(harness);
+      const phone = await answeringPhone(harness, token);
       const call = await modernToolCall(harness, token, {
         name: 'invoke_capability',
         arguments: { slug: 'android.maps.search', params: { query: 'City Hall' }, confirmed: true },
@@ -199,8 +254,8 @@ async function pair(harness: Harness, token: string): Promise<{ socket: WebSocke
   return { socket, paired: await paired };
 }
 
-async function answeringPhone(harness: Harness): Promise<{ socket: WebSocket; frames: string[] }> {
-  const minted = mintPairingToken();
+async function answeringPhone(harness: Harness, token: string): Promise<{ socket: WebSocket; frames: string[] }> {
+  const minted = await pairingFor(harness, token);
   const { socket } = await pair(harness, minted.token);
   const frames: string[] = [];
   socket.addEventListener('message', (event) => {
@@ -211,7 +266,7 @@ async function answeringPhone(harness: Harness): Promise<{ socket: WebSocket; fr
       socket.send(JSON.stringify({
         id: message.id,
         type: 'mcp:result',
-        payload: { success: true, echoed: message.id },
+        payload: { success: true, echoed: message.id, snapshot: 'view-only example' },
       }));
     }
   });

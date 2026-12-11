@@ -9,6 +9,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "express": "4.22.3",
     "oidc-provider": "9.16.0",
+    "qrcode": "1.5.4",
     "ws": "8.19.0",
     "zod": "4.6.7"
   }

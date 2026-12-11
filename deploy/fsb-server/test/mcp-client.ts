@@ -1,8 +1,27 @@
 import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import type { Harness } from '../src/harness.ts';
+import { verifier } from '../src/oauth.ts';
+import { clientDisplayName } from '../src/consent.ts';
+import { livePairingQr, mintPairingToken } from '../../../vendor/fsb/mcp/src/relay/device-hub.ts';
 
 const clientId = 'https://agent.example/oauth-client';
+
+export async function pairingFor(harness: Harness, token: string, mint = true): Promise<{
+  dial: string;
+  token: string;
+  exp: number;
+  name: string;
+  purpose: string;
+}> {
+  const access = await verifier(token);
+  assert.equal(access.resource.href, `${harness.url}/mcp`);
+  const ownerId = access.extra.relayOwnerId;
+  if (mint) mintPairingToken(ownerId, clientDisplayName(access.clientId));
+  const pairing = livePairingQr(ownerId, `ws://127.0.0.1:${harness.port}/device`);
+  assert.ok(pairing);
+  return JSON.parse(pairing);
+}
 
 function pkce(): { verifier: string; challenge: string } {
   const value = randomBytes(32).toString('base64url');

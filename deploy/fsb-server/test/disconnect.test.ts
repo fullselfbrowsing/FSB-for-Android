@@ -5,8 +5,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import Ws from 'ws';
 import { startHarness, type Harness } from '../src/harness.ts';
-import { mintPairingToken } from '../../../vendor/fsb/mcp/src/relay/device-hub.ts';
-import { accessToken, modernToolCall } from './mcp-client.ts';
+import { accessToken, modernToolCall, pairingFor } from './mcp-client.ts';
 
 process.env.FSB_OIDC_COOKIE_KEYS = 'test-cookie-key-not-committed';
 
@@ -27,8 +26,8 @@ describe('device disconnect', { concurrency: false }, () => {
       lines.push(args.map(String).join(' '));
     };
     try {
-      const phone = await pairPhone(harness);
       const token = await accessToken(harness);
+      const phone = await pairPhone(harness, token);
       const pending = modernToolCall(harness, token, {
         name: 'click',
         arguments: { ref: 'e1', note: 'secret-marker', image: 'ffd8' },
@@ -65,10 +64,11 @@ describe('device disconnect', { concurrency: false }, () => {
   });
 });
 
-test('a phone-shaped device:auth uses the Origin header and does not need payload.origin', async () => {
+test('a replacement socket authenticates with the phone Origin and survives prior socket closure', async () => {
   const harness = await startHarness();
   try {
-    const minted = mintPairingToken();
+    const token = await accessToken(harness);
+    const minted = await pairingFor(harness, token);
     const first = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
     await new Promise<void>((resolve, reject) => {
       first.addEventListener('open', () => resolve(), { once: true });
@@ -79,7 +79,9 @@ test('a phone-shaped device:auth uses the Origin header and does not need payloa
     });
     first.send(JSON.stringify({ id: 'pair', type: 'device:pair', payload: { token: minted.token } }));
     const payload = JSON.parse(await paired).payload as { deviceId: string; secret: string };
-    first.close();
+    const replaced = new Promise<number>((resolve) => {
+      first.addEventListener('close', (event) => resolve(event.code), { once: true });
+    });
     const origin = `fsb-device://${payload.deviceId}`;
     const second = new Ws(`ws://127.0.0.1:${harness.port}/device`, { headers: { origin } });
     const closed = new Promise<number>((resolve) => {
@@ -90,8 +92,14 @@ test('a phone-shaped device:auth uses the Origin header and does not need payloa
       second.addEventListener('error', () => reject(new Error('auth socket failed')), { once: true });
     });
     second.send(JSON.stringify({ id: 'auth', type: 'device:auth', payload: { secret: payload.secret } }));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(await replaced, 1000);
     assert.notEqual(second.readyState, Ws.CLOSED);
+    second.on('message', (event) => {
+      const frame = JSON.parse(event.toString());
+      second.send(JSON.stringify({ id: frame.id, type: 'mcp:result', payload: { success: true, replacement: true } }));
+    });
+    const response = await modernToolCall(harness, token, { name: 'get_page_snapshot', arguments: {}, id: 14 });
+    assert.match(await response.text(), /replacement/);
     second.close();
     assert.notEqual(await closed, 1008);
   } finally {
@@ -99,8 +107,8 @@ test('a phone-shaped device:auth uses the Origin header and does not need payloa
   }
 });
 
-async function pairPhone(harness: Harness): Promise<{ socket: WebSocket; received: Promise<void> }> {
-  const minted = mintPairingToken();
+async function pairPhone(harness: Harness, token: string): Promise<{ socket: WebSocket; received: Promise<void> }> {
+  const minted = await pairingFor(harness, token);
   const socket = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
   await new Promise<void>((resolve, reject) => {
     socket.addEventListener('open', () => resolve(), { once: true });

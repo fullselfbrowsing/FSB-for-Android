@@ -2,17 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { errors, Provider } from 'oidc-provider';
 import { clientDisplayName, renderConsentPage } from './consent.ts';
-
-let consentedAgentName: string | undefined;
-
-export function lastConsentedAgentName(): string | undefined {
-  return consentedAgentName;
-}
-
-export function noteConsentedClient(clientId: string): string {
-  consentedAgentName = clientDisplayName(clientId);
-  return consentedAgentName;
-}
+import { relayUrls } from './relay-urls.ts';
 
 const publicResources = [
   'https://fsb-server.fly.dev/mcp',
@@ -29,12 +19,14 @@ export type VerifiedAccess = {
   scopes: string[];
   expiresAt: number;
   resource: URL;
+  extra: { relayOwnerId: string };
 };
 
 type AccessArtifact = {
   exp?: number;
   aud?: string | string[];
   clientId?: string;
+  grantId?: string;
   scope?: string;
 };
 
@@ -99,11 +91,13 @@ function resourceOf(provider: Provider, aud: string | string[] | undefined): URL
 
 async function verifyWith(provider: Provider, token: string): Promise<VerifiedAccess | undefined> {
   const found = await provider.AccessToken.find(token) as AccessArtifact | undefined;
-  if (!found || typeof found.exp !== 'number' || typeof found.clientId !== 'string') return undefined;
+  if (!found || typeof found.exp !== 'number' || found.exp * 1000 <= Date.now() ||
+    typeof found.clientId !== 'string' || typeof found.grantId !== 'string') return undefined;
   const resource = resourceOf(provider, found.aud);
   if (!resource) return undefined;
   const scopes = typeof found.scope === 'string' ? found.scope.split(' ').filter(Boolean) : [];
-  return { token, clientId: found.clientId, scopes, expiresAt: found.exp, resource };
+  const relayOwnerId = JSON.stringify([resource.href, found.clientId, found.grantId]);
+  return { token, clientId: found.clientId, scopes, expiresAt: found.exp, resource, extra: { relayOwnerId } };
 }
 
 export async function verifier(token: string): Promise<VerifiedAccess> {
@@ -120,10 +114,9 @@ function resourceList(value: unknown): string[] {
   return [];
 }
 
-export function attachAuthorization(app: Express, port: number): { close: () => void } {
-  const issuer = `http://127.0.0.1:${port}/oauth`;
-  const resource = normalizeResource(`http://127.0.0.1:${port}/mcp`)!;
-  const allowed = new Set<string>([...publicResources, resource]);
+export function attachAuthorization(app: Express, origin: number | URL): { close: () => void } {
+  const { issuer, resource } = relayUrls(origin);
+  const allowed = new Set<string>([resource]);
 
   const provider = new Provider(issuer, {
     clients: [
@@ -177,11 +170,12 @@ export function attachAuthorization(app: Express, port: number): { close: () => 
         enabled: true,
         ack: 'draft-03',
         async allowFetch(_ctx, clientId) {
-          return allowFetch(issuer, allowed, clientId);
+          return allowFetch(issuer, new Set(publicResources), clientId);
         },
       },
     },
   });
+  if (issuer.startsWith('https:')) provider.proxy = true;
 
   const original = provider.Client.prototype.redirectUriAllowed;
   provider.Client.prototype.redirectUriAllowed = function redirectUriAllowed(value: string) {
@@ -211,7 +205,6 @@ export function attachAuthorization(app: Express, port: number): { close: () => 
       const details = await provider.interactionDetails(req, res);
       const accountId = details.session?.accountId ?? 'relay-operator';
       const clientId = String(details.params.client_id);
-      noteConsentedClient(clientId);
       const grant = new provider.Grant({
         accountId,
         clientId,
