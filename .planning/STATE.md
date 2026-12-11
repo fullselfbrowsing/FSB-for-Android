@@ -35,7 +35,7 @@ Progress: [██████████] 100%
 
 **Current Phase:** 8
 **Current Phase Name:** Wi-Fi pairing
-**Total Phases:** 8
+**Total Phases:** 9
 
 ## Performance Metrics
 
@@ -83,6 +83,8 @@ Progress: [██████████] 100%
 
 - Phase 8 added: Wi-Fi pairing. Closes TS-LAN with a TLS listener the phone pins by certificate fingerprint, a Wi-Fi QR from pair --phone, and the Android allowlist for a private wss:// dial.
 - Phase 8 decisions (2026-12-11): the Wi-Fi listener is on port 7227, because 7226 is the server's own HTTP and native host port. The certificate comes from an encoder in the vendored server, with no new dependency. When the computer's address changes the phone asks for a fresh code; there is no discovery.
+- Phase 9 added: Session playback. Replaces the Phase 6 action replay with look-only playback on the phone: a still at every agent action from the accessibility screenshot capability, and FSB's overlay drawn again by the player at the display's frame rate.
+- Phase 9 decisions (2026-12-11): the owner rejected screen video because MediaProjection needs a consent tap per session, and set two conditions for keeping the feature: no permission prompt when recording, and overlay animation at 30 fps or better. Recordings stay on the phone; chat apps are recorded; playback is on the phone only.
 
 ### Pending Todos
 

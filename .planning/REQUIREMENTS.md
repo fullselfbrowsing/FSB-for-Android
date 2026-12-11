@@ -90,6 +90,11 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **RD-LIMITED**: The limited-distribution tester path is documented from the official FAQ read at planning time. The device cap is not hardcoded as 20.
 - [x] **RD-PILOT-NOTE**: Docs name the Play Protect pilot markets and the separate developer-verification countries, and state that ADB installs are not subject to developer verification.
 - [x] **RD-PLAY-DECISION**: A decision record says the autonomous agent stays off Play and the scripted SKU is not started. No scripted-SKU code exists.
+- [ ] **RD-PLAYBACK**: The Sessions tab plays a recorded session look-only: a still at every agent action, with FSB's overlay drawn again by the player. Playback cannot tap, type, or send. The same playback time shows the same frame after a seek or a speed change.
+- [ ] **RD-PLAYBACK-NOPROMPT**: Recording a session shows no permission prompt. Stills come from the accessibility screenshot capability the service already declares. MediaProjection is not used and the forbidden scan fails on any reference to it.
+- [ ] **RD-PLAYBACK-FPS**: The overlay animation in playback renders at 30 fps or better: the 90th-percentile frame time is under 33 ms. If no device or emulator is available the gap is logged and the figure is reported as unmeasured.
+- [ ] **RD-PLAYBACK-GUARD**: A still is replaced by a named slate whenever a screenshot would be refused for privacy. Recordings stay in app-private storage and only metadata crosses the bridge. Recording never causes a refused agent capture_screenshot.
+- [ ] **RD-PLAYBACK-CAPS**: A recording stops taking stills at 16 MiB or 200 actions. All recordings together stay under 256 MiB, 30 sessions, and 30 days, oldest evicted first. A row can be deleted from the Sessions tab.
 ### Direct tools
 
 - [x] **TOOL-D01**: click uses ACTION_CLICK, then a tap at the bounds centre if that action fails.
@@ -270,6 +275,11 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | RD-LIMITED | Phase 7 | Complete |
 | RD-PILOT-NOTE | Phase 7 | Complete |
 | RD-PLAY-DECISION | Phase 7 | Complete |
+| RD-PLAYBACK | Phase 9 | Pending |
+| RD-PLAYBACK-NOPROMPT | Phase 9 | Pending |
+| RD-PLAYBACK-FPS | Phase 9 | Pending |
+| RD-PLAYBACK-GUARD | Phase 9 | Pending |
+| RD-PLAYBACK-CAPS | Phase 9 | Pending |
 | TOOL-D01 | Phase 3 | Complete |
 | TOOL-D02 | Phase 3 | Complete |
 | TOOL-D03 | Phase 3 | Complete |
@@ -344,8 +354,8 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-H10 | Phase 3 | Complete |
 
 **Coverage:**
-- v1 requirements: 129 total
-- Mapped to phases: 129
+- v1 requirements: 134 total
+- Mapped to phases: 134
 - Unmapped: 0
 
 ---

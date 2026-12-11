@@ -25,6 +25,7 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - [x] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind (completed 2026-12-11)
 - [x] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision (completed 2026-12-11)
 - [x] **Phase 8: Wi-Fi pairing** - Pair and drive a phone on the same Wi-Fi with no cable, over a pinned TLS listener (completed 2026-12-11)
+- [ ] **Phase 9: Session playback** - Watch a recorded session on the phone: a still at every agent action with FSB's overlay re-drawn live, in place of the action replay
 
 ## Phase Details
 
@@ -294,9 +295,35 @@ Plans:
 
 Relay fallback when Wi-Fi fails, automatic discovery after an address change, and a cable-free first install are not in this phase.
 
+### Phase 9: Session playback
+
+**Goal:** The Sessions tab plays back what the agent did, look-only: a still of the screen at every agent action, with FSB's overlay animation drawn again by the player at the display's frame rate. Recording never shows a permission prompt. The Phase 6 action replay is removed.
+**Mode:** mvp
+**Depends on**: Phase 8
+**Requirements**: RD-PLAYBACK, RD-PLAYBACK-NOPROMPT, RD-PLAYBACK-FPS, RD-PLAYBACK-GUARD, RD-PLAYBACK-CAPS
+**Success Criteria** (what must be TRUE):
+
+  1. Recording a session shows no permission prompt: stills come from AccessibilityService.takeScreenshot, the manifest gains no permission and no service, and the forbidden scan fails on any reference to MediaProjection.
+  2. In playback the overlay is drawn by the same painter as the live overlay, from playback time, at the display's frame rate. The 90th-percentile frame time is under 33 ms on a device or emulator, or the gap is logged in android/DEVICE-GAP.md and the figure is reported as unmeasured.
+  3. A recorded session has a still at its first action and after every action. A screen where a screenshot would be refused for privacy is a named slate, and no still carries a frozen glow bead.
+  4. Recordings stay in app-private storage within the caps: 16 MiB or 200 actions per recording, 256 MiB total, 30 sessions, 30 days. Only metadata crosses the bridge, and recording never causes a refused agent capture_screenshot.
+  5. replay_session and get_session_replay are absent on the phone (TOOL_ABSENT), the approve-and-execute replay code is gone, and list_sessions, get_session_detail, and get_logs still work, including for rows written before this phase.
+  6. Each Sessions row offers Watch and Delete. Playback cannot tap, type, or send, and the same playback time shows the same frame after a seek or a speed change.
+
+**Plans:** 0 plans
+
+Plans:
+
+- [ ] TBD (run /gsd-plan-phase 9 to break down)
+
+**UI hint**: yes
+**Research:** skip — the approved implementation plan names the files and the tests, and the screenshot rate limit and capability were checked against the Android source and reference on 2026-12-11.
+
+Screen video, MediaProjection, fetching a recording from the terminal, export to the gallery, and motion inside the app between stills are not in this phase.
+
 ## Coverage
 
-129/129 v1 requirements mapped to exactly one phase. Unmapped: 0. No v2. Phase 8 was added after the integration audit to close TS-LAN.
+134/134 v1 requirements mapped to exactly one phase. Unmapped: 0. No v2. Phase 8 was added after the integration audit to close TS-LAN. Phase 9 was added on 2026-12-11 to replace the Phase 6 action replay with look-only playback; it adds the five RD-PLAYBACK requirements.
 
 | Phase | Count | Closes |
 |-------|------:|--------|
@@ -308,6 +335,7 @@ Relay fallback when Wi-Fi fails, automatic discovery after an address change, an
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
 | 8. Wi-Fi pairing | 3/3 | Complete    | 2026-12-11 |
+| 9. Session playback | 0/0 | Not planned | - |
 
 Split work, not a second mapping: The separate listener for TS-LAN is proven in Phase 2; that ID closes in Phase 8, when the listener starts in production and the phone dials it. TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 
@@ -318,7 +346,7 @@ The GSD integration audit reopened Phase 2 for the cable-free LAN entry point an
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -329,4 +357,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
-| 8. Wi-Fi pairing | 0/3 | Planned | - |
+| 8. Wi-Fi pairing | 3/3 | Complete | 2026-12-11 |
+| 9. Session playback | 0/0 | Not planned | - |
