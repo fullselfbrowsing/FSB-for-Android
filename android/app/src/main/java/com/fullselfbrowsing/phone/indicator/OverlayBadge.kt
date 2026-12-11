@@ -6,6 +6,8 @@ import android.content.SharedPreferences
 import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.*
 import com.fullselfbrowsing.phone.R
@@ -28,6 +30,7 @@ class OverlayBadge {
     private var manager: WindowManager? = null
     private var suppressed = false
     private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     fun accentHex() = FsbTokens.overlayAccent
     fun currentHex() = if (acting) FsbTokens.acting else accentHex()
@@ -52,6 +55,40 @@ class OverlayBadge {
     internal fun target(bounds: Rect?, x: Int, y: Int, tapped: Boolean) {
         val surface = glow ?: return
         surface.post { surface.mark(bounds, x, y, tapped) }
+    }
+
+    /**
+     * Runs one screen capture with the glow cleared, so a recorded still never carries a frozen bead.
+     * Call on the main thread. [capture] runs once, on the main thread, and calls its argument when the
+     * screenshot has been taken. The glow comes back on a timer even if that never happens.
+     */
+    internal fun quietly(capture: (resume: () -> Unit) -> Unit) {
+        val surface = glow?.takeIf { it.isShown }
+        if (surface == null) {
+            capture {}
+            return
+        }
+        var started = false
+        var resumed = false
+        val resume = Runnable {
+            if (!resumed) {
+                resumed = true
+                surface.quiet = false
+                surface.invalidate()
+            }
+        }
+        val start = Runnable {
+            if (!started) {
+                started = true
+                capture { main.post(resume) }
+            }
+        }
+        surface.quiet = true
+        // The cleared frame has to reach the display before the screenshot is asked for.
+        surface.viewTreeObserver.registerFrameCommitCallback { main.postDelayed(start, QUIET_SETTLE_MS) }
+        surface.invalidate()
+        main.postDelayed(start, QUIET_FALLBACK_MS)
+        main.postDelayed(resume, QUIET_MAX_MS)
     }
 
     fun show(context: Context) {
@@ -153,24 +190,29 @@ class OverlayBadge {
 
 private fun View.dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
 
+/** Two display frames: long enough for the compositor to show the cleared glow. */
+private const val QUIET_SETTLE_MS = 34L
+private const val QUIET_FALLBACK_MS = 120L
+private const val QUIET_MAX_MS = 1500L
+
 private class FeedbackView(context: Context) : View(context) {
     var settings = PhoneAppearance.read(context)
     var active = false
-    private var target: Rect? = null
-    private var point = Point()
+    /** Set for one screen capture so no glow or bead is frozen into a recorded still. */
+    var quiet = false
+    private val painter = FeedbackPainter()
+    private var target: RectF? = null
+    private var x = 0f
+    private var y = 0f
     private var tap = false
     private var marked = 0L
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val ambientWidths = intArrayOf(24, 12, 6)
-    private val track = Path()
-    private val measure = PathMeasure()
-    private val bead = Path()
     private val origin = IntArray(2)
     private var lastFrame = 0L
     private var phase = 0f
 
     fun mark(bounds: Rect?, x: Int, y: Int, tapped: Boolean) {
-        target = bounds; point.set(x, y); tap = tapped; marked = SystemClock.uptimeMillis()
+        target = bounds?.let(::RectF); this.x = x.toFloat(); this.y = y.toFloat(); tap = tapped
+        marked = SystemClock.uptimeMillis()
         invalidate()
     }
 
@@ -178,42 +220,21 @@ private class FeedbackView(context: Context) : View(context) {
         val now = SystemClock.uptimeMillis()
         val animate = ValueAnimator.areAnimatorsEnabled()
         val age = now - marked
-        val radius = dp(36).toFloat()
-        paint.strokeWidth = dp(2).toFloat()
-        paint.color = if (active) 0xffff6600.toInt() else 0xffff8c00.toInt()
-        if (settings.highlights) {
-            track.reset()
-            track.addRoundRect(2f, 2f, width - 2f, height - 2f, radius, radius, Path.Direction.CW)
-            for (width in ambientWidths) {
-                paint.strokeWidth = dp(width).toFloat()
-                paint.alpha = if (active) 9 else 5
-                canvas.drawPath(track, paint)
+        val lap = if (active) FeedbackPainter.ACTIVE_LAP_MS else FeedbackPainter.IDLE_LAP_MS
+        if (animate) phase = (phase + (now - lastFrame).coerceIn(0L, 80L) / lap) % 1f
+        lastFrame = now
+        if (!quiet) {
+            val density = resources.displayMetrics.density
+            if (settings.highlights) painter.edge(canvas, width, height, density, active, phase)
+            if (age < FeedbackPainter.MARK_MS) {
+                getLocationOnScreen(origin)
+                canvas.save()
+                canvas.translate(-origin[0].toFloat(), -origin[1].toFloat())
+                painter.mark(canvas, density, age, animate, active, target, x, y, tap, settings.highlights, settings.ripples)
+                canvas.restore()
             }
-            paint.strokeWidth = dp(2).toFloat()
-            paint.alpha = 46
-            canvas.drawPath(track, paint)
-            measure.setPath(track, true)
-            if (animate) phase = (phase + (now - lastFrame).coerceIn(0L, 80L) / (if (active) 4000f else 6000f)) % 1f
-            lastFrame = now
-            val start = phase * measure.length
-            val end = start + .12f * measure.length
-            bead.reset()
-            measure.getSegment(start, end.coerceAtMost(measure.length), bead, true)
-            if (end > measure.length) measure.getSegment(0f, end - measure.length, bead, true)
-            paint.alpha = 230
-            canvas.drawPath(bead, paint)
         }
-        if (age < 850) {
-            getLocationOnScreen(origin)
-            canvas.save()
-            canvas.translate(-origin[0].toFloat(), -origin[1].toFloat())
-            paint.alpha = if (animate) (255 * (1 - age / 850f)).toInt() else 255
-            if (settings.highlights) target?.let { canvas.drawRoundRect(RectF(it), dp(12).toFloat(), dp(12).toFloat(), paint) }
-            if (tap && settings.ripples) canvas.drawCircle(point.x.toFloat(), point.y.toFloat(),
-                dp(12) * (if (animate) 1 + age / 600f else 1f), paint)
-            canvas.restore()
-        }
-        if (animate && (settings.highlights || age < 850)) postInvalidateOnAnimation()
-        else if (age < 850) postInvalidateDelayed(850 - age)
+        if (animate && (settings.highlights || age < FeedbackPainter.MARK_MS)) postInvalidateOnAnimation()
+        else if (age < FeedbackPainter.MARK_MS) postInvalidateDelayed(FeedbackPainter.MARK_MS - age)
     }
 }
