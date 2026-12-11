@@ -92,7 +92,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val liveTree = LiveTree(this, refs)
     private val projector = Projector(refs, secrets)
     private val recorder by lazy { SessionRecorder(secrets, File(filesDir, "phone-sessions.json")) }
-    private val recordings by lazy { RecordingStore(File(filesDir, "recordings")) }
+    private val recordings by lazy { RecordingStore(File(filesDir, RecordingStore.DIRECTORY)) }
     private val recording by lazy {
         RecordingTools(checkNotNull(recorder.journal), supervisor.gate, ::recordingBlocked) { recordings.stats(it).wire() }
     }
@@ -374,7 +374,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
     }
 
-    internal fun sessionRows() = recorder.journal?.summaries().orEmpty()
+    /** Each recorded session with whether it can be watched on this phone. */
+    internal fun sessionRows() = recorder.journal?.summaries().orEmpty().map { it to recordings.stats(it.id) }
 
     fun beginPair(
         token: String,
@@ -585,8 +586,6 @@ class PhoneAccessibilityService : AccessibilityService() {
             else -> null
         }
     }
-
-    internal fun recordingStats(id: String) = recordings.stats(id)
 
     /** Removes a session's row and its recording from this phone. */
     internal fun deleteSession(id: String) {

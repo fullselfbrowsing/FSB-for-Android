@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -21,6 +22,11 @@ import com.fullselfbrowsing.phone.PhoneAccessibilityService
 import com.fullselfbrowsing.phone.R
 import com.fullselfbrowsing.phone.safety.NoGoList
 import com.fullselfbrowsing.phone.bridge.TokenStore
+import com.fullselfbrowsing.phone.record.RecordedSessionSummary
+import com.fullselfbrowsing.phone.record.RecordingStats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -40,6 +46,14 @@ internal fun ControlPanel(paused: Boolean, scan: () -> Unit, vault: () -> Unit, 
     val daysLeft = expiry?.let { ((it - System.currentTimeMillis()).coerceAtLeast(0) + 86_399_999) / 86_400_000 }
     val saved = appearance()
     var draft by remember(saved) { mutableStateOf(saved) }
+    var watching by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(watching != null) { watching = null }
+    val open = watching
+    if (open != null) {
+        // The player takes the whole panel. Back, or its own Back button, returns to the Sessions tab.
+        RecordingPlayer(open) { watching = null }
+        return
+    }
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Column(Modifier.safeDrawingPadding()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
@@ -69,25 +83,13 @@ internal fun ControlPanel(paused: Boolean, scan: () -> Unit, vault: () -> Unit, 
                         Secondary("Phone vault", onClick = vault)
                         StopButton(stop)
                     }
-                    "Sessions" -> {
-                        Text("Recorded on this phone.")
-                        val rows = remember { PhoneAccessibilityService.active?.sessionRows().orEmpty() }
-                        if (rows.isEmpty()) Panel { Text("No recorded sessions yet.") }
-                        rows.forEach { row ->
-                            val date = Date(row.recordedAt)
-                            Panel {
-                                Text(DateFormat.getDateTimeInstance().format(date))
-                                if (row.packageName.isNotEmpty()) Text(row.packageName, fontFamily = mono, color = colors.onSurfaceVariant)
-                                val count = row.actionCount ?: 0
-                                Text("${row.status ?: "Recorded"} · $count ${if (count == 1) "action" else "actions"}", color = colors.onSurfaceVariant)
-                            }
-                        }
-                    }
+                    "Sessions" -> Sessions { watching = it }
                     "Rules" -> {
                         var expanded by rememberSaveable { mutableStateOf(false) }
                         Facts("Never opened" to blockedSummary,
                             "Always asks you" to "Sends, purchases, deletions, account changes, installs and permission grants.",
-                            "On phone" to "You type one-time codes yourself.")
+                            "On phone" to "You type one-time codes yourself.",
+                            "Session playback" to "Screenshots of each agent action are kept on this phone for 30 days. Turn off Record sessions in Settings to stop.")
                         Secondary(if (expanded) "Hide blocked packages" else "Show blocked packages") { expanded = !expanded }
                         if (expanded) Panel {
                             Text("Names containing " + NoGoList.nameFragments.joinToString())
@@ -129,6 +131,58 @@ internal fun ControlPanel(paused: Boolean, scan: () -> Unit, vault: () -> Unit, 
                 }
             }
         }
+    }
+}
+
+/**
+ * The recorded sessions, newest first, with Watch where a recording is kept and Delete on every row.
+ * Rows are read and deleted off the main thread: a row's size comes from listing its recording.
+ */
+@Composable
+private fun Sessions(watch: (String) -> Unit) {
+    var version by remember { mutableIntStateOf(0) }
+    val rows by produceState<List<Pair<RecordedSessionSummary, RecordingStats>>?>(null, version) {
+        value = withContext(Dispatchers.IO) { PhoneAccessibilityService.active?.sessionRows().orEmpty() }
+    }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Text("Recorded on this phone. Playback is look-only.")
+    val list = rows ?: return
+    if (list.isEmpty()) Panel { Text("No recorded sessions yet.") }
+    list.forEach { (row, recording) ->
+        Panel {
+            Text(DateFormat.getDateTimeInstance().format(Date(row.recordedAt)))
+            if (row.packageName.isNotEmpty()) Text(row.packageName, fontFamily = mono, color = colors.onSurfaceVariant)
+            val count = row.actionCount ?: 0
+            Text("${row.status ?: "Recorded"} · $count ${if (count == 1) "action" else "actions"}", color = colors.onSurfaceVariant)
+            if (recording.available) {
+                Text(PlaybackCopy.size(recording.stills, recording.bytes), fontFamily = mono, fontSize = 13.sp,
+                    color = colors.onSurfaceVariant)
+            } else {
+                Text("No recording is kept for this session.", color = colors.onSurfaceVariant)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (recording.available) Box(Modifier.weight(1f)) { Primary("Watch") { watch(row.id) } }
+                TextButton({ deleting = row.id }, Modifier.heightIn(min = 48.dp)) { Text("Delete") }
+            }
+        }
+    }
+    deleting?.let { id ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete this session?") },
+            text = { Text("Its recording is removed from this phone.") },
+            confirmButton = {
+                TextButton({
+                    deleting = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { PhoneAccessibilityService.active?.deleteSession(id) }
+                        version++
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
+        )
     }
 }
 

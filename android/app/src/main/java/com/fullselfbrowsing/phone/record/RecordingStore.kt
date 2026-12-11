@@ -139,6 +139,8 @@ internal class RecordingStore(
     }
 
     companion object {
+        /** Under the app's private files directory. */
+        const val DIRECTORY = "recordings"
         const val MAX_RECORDING_BYTES = 16L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 256L * 1024 * 1024
         const val MAX_RECORDINGS = 30
