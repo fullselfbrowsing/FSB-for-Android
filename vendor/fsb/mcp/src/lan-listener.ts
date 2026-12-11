@@ -1,36 +1,81 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 import { WebSocketServer, WebSocket } from 'ws';
 import { readBridgeAuthState } from './bridge-auth.js';
 import type { WebSocketBridge } from './bridge.js';
 import { compareSecret } from './phone/device-session.js';
+import { isLocalPeer } from './phone/lan-address.js';
 import { consumePairingToken } from './phone/pair-qr.js';
 
 interface ListenerOptions {
   hub?: WebSocketBridge;
   host?: string;
   port?: number;
+  /** Decides whether a peer address may connect. Defaults to private and loopback addresses. */
+  allowPeer?: (address: string | undefined) => boolean;
+}
+
+export interface ListenerStartOptions {
+  host: string;
+  port: number;
+  tls?: { key: string; cert: string };
+}
+
+/** Sockets that have connected and not yet sent a pairing or auth frame. */
+const MAX_WAITING_SOCKETS = 8;
+/** A pairing or auth frame is a few hundred bytes. */
+const MAX_FIRST_FRAME_BYTES = 4096;
+/** Far above any snapshot or JPEG a phone sends, far below the ws default of 100 MiB. */
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
 }
 
 export class LanListener {
   private hub: WebSocketBridge | null;
   private httpServer: Server | null = null;
   private wss: WebSocketServer | null = null;
+  private allowPeer: (address: string | undefined) => boolean;
+  private waiting = new Set<WebSocket>();
 
   constructor(options: ListenerOptions = {}) {
     this.hub = options.hub ?? null;
+    this.allowPeer = options.allowPeer ?? isLocalPeer;
   }
 
-  async start(options: { host: string; port: number }): Promise<void> {
+  async start(options: ListenerStartOptions): Promise<void> {
     if (!this.hub) throw new Error('listener has no hub');
-    const httpServer = createServer((_req, res) => {
+    if (!isLoopbackHost(options.host) && !options.tls) {
+      // Off loopback the pairing token, the device secret, and every screen
+      // the phone sends would cross the network in the clear.
+      const error = new Error('LAN_TLS_REQUIRED') as NodeJS.ErrnoException;
+      error.code = 'LAN_TLS_REQUIRED';
+      throw error;
+    }
+    const notFound = (_req: IncomingMessage, res: ServerResponse): void => {
       res.writeHead(404, { 'content-type': 'text/plain' });
       res.end('Not found');
+    };
+    const httpServer: Server = options.tls
+      ? createTlsServer({ key: options.tls.key, cert: options.tls.cert, minVersion: 'TLSv1.2' }, notFound)
+      : createServer(notFound);
+    const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
+    // Fires for the TCP socket, before any TLS handshake or HTTP parsing.
+    httpServer.on('connection', (socket) => {
+      if (!this.allowPeer(socket.remoteAddress)) socket.destroy();
     });
-    const wss = new WebSocketServer({ noServer: true });
     httpServer.on('upgrade', (req, socket, head) => {
+      if (!this.allowPeer(req.socket.remoteAddress)) {
+        socket.destroy();
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) => {
         wss.emit('connection', ws, req);
       });
+    });
+    httpServer.on('tlsClientError', () => {
+      // A failed handshake from a scanner or a client with the wrong pin. Nothing to log.
     });
     wss.on('connection', (ws) => {
       this._hold(ws);
@@ -53,7 +98,10 @@ export class LanListener {
     const httpServer = this.httpServer;
     this.wss = null;
     this.httpServer = null;
+    for (const ws of this.waiting) ws.terminate();
+    this.waiting.clear();
     if (wss) {
+      for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     }
     if (httpServer) {
@@ -62,17 +110,28 @@ export class LanListener {
   }
 
   private _hold(ws: WebSocket): void {
+    if (this.waiting.size >= MAX_WAITING_SOCKETS) {
+      ws.close(1013, 'Try again later');
+      return;
+    }
+    this.waiting.add(ws);
     let identified = false;
     const finish = (): boolean => {
       if (identified) return false;
       identified = true;
       clearTimeout(timer);
+      this.waiting.delete(ws);
       return true;
     };
     const onMessage = (data: Buffer | string): void => {
       if (!finish()) return;
       ws.off('message', onMessage);
-      this._handleFirst(ws, typeof data === 'string' ? data : data.toString());
+      const raw = typeof data === 'string' ? data : data.toString();
+      if (raw.length > MAX_FIRST_FRAME_BYTES) {
+        this._reject(ws);
+        return;
+      }
+      this._handleFirst(ws, raw);
     };
     const timer = setTimeout(() => {
       if (!finish()) return;

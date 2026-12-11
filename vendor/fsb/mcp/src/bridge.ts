@@ -345,9 +345,16 @@ export class WebSocketBridge {
         this.progressListeners.set(id, options.onProgress);
       }
 
-      if (this.mode === 'hub') {
+      if (targetDeviceId && liveDevice) {
+        // A phone attached to this process is reached on its own socket,
+        // whichever process owns the hub port. The Wi-Fi listener attaches
+        // phones here even when this bridge is a relay or never connected.
+        if (this.mode === 'hub') this.messageOrigin.set(id, 'local');
+        this.pendingTargets.set(id, liveDevice.socket);
+        liveDevice.socket.send(JSON.stringify(fullMsg));
+      } else if (this.mode === 'hub') {
         this.messageOrigin.set(id, 'local');
-        const targetSocket = targetDeviceId && liveDevice ? liveDevice.socket : this.extensionClient!;
+        const targetSocket = this.extensionClient!;
         this.pendingTargets.set(id, targetSocket);
         targetSocket.send(JSON.stringify(fullMsg));
       } else if (this.mode === 'relay') {
