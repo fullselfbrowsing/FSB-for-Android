@@ -24,7 +24,7 @@ Stills come from `AccessibilityService.takeScreenshot`, which the service could 
 
 ## Checks run
 
-- `cd android && ./gradlew :app:testDebugUnitTest`: 156 tests, 0 failures, 1 skipped (the interop test, which runs only from its script). New: `ScreenshotGateTest` (9), `RecordingTimelineTest` (5), `RecordingStoreTest` (11), `SessionRecordingTest` (23), 6 more in `SessionJournalTest`, 1 in `IndicatorTest`.
+- `cd android && ./gradlew :app:testDebugUnitTest`: 156 tests, 0 failures, 1 skipped (the interop test, which runs only from its script). New: `ScreenshotGateTest` (9), `RecordingTimelineTest` (5), `RecordingStoreTest` (11), `SessionRecordingTest` (22), 5 more in `SessionJournalTest`, 1 in `IndicatorTest`.
 - `node android/check-forbidden.mjs` prints `forbidden scan clean (10 needles)`. A probe file naming the screen-record API made it exit 1, and was removed.
 - `git diff --stat` of `AndroidManifest.xml` and `res/xml` is empty. `grep -rn recordings` under `bridge/` prints nothing.
 
