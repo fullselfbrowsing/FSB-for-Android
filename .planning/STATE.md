@@ -4,8 +4,8 @@ milestone: v1.0
 milestone_name: Whole architecture
 current_phase: 8
 current_phase_name: Wi-Fi pairing
-status: milestone_complete
-stopped_at: Milestone complete (Phase 8 was final phase)
+status: executing
+stopped_at: Phase 8 complete; v1.0 audit gaps remain open
 last_updated: 2026-12-11T13:27:22.541Z
 last_activity: 2026-12-11
 progress:
@@ -23,13 +23,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A coding agent completes a real cross-app task on the user's own Android phone over the existing FSB MCP contract, with the accessibility tree as the snapshot and the agent's round trip as the slow part.
-**Current focus:** Milestone complete
+**Current focus:** Open v1.0 audit gaps (see .planning/v1.0-MILESTONE-AUDIT.md)
 
 ## Current Position
 
-Phase: 8 (Wi-Fi pairing) — EXECUTING
-Plan: Not started
-Status: Milestone complete
+Phase: 8 (Wi-Fi pairing) — COMPLETE
+Plan: 3 of 3
+Status: All eight phases are complete. The milestone stays open on the audit gaps.
 Last activity: 2026-12-11
 Progress: [██████████] 100%
 
@@ -82,6 +82,7 @@ Progress: [██████████] 100%
 ### Roadmap Evolution
 
 - Phase 8 added: Wi-Fi pairing. Closes TS-LAN with a TLS listener the phone pins by certificate fingerprint, a Wi-Fi QR from pair --phone, and the Android allowlist for a private wss:// dial.
+- Phase 8 decisions (2026-12-11): the Wi-Fi listener is on port 7227, because 7226 is the server's own HTTP and native host port. The certificate comes from an encoder in the vendored server, with no new dependency. When the computer's address changes the phone asks for a fresh code; there is no discovery.
 
 ### Pending Todos
 
@@ -89,7 +90,11 @@ None yet.
 
 ### Blockers/Concerns
 
-The v1.0 audit found incomplete production LAN, provider-backed task execution, and FCM wiring. Device and Fly account gaps are recorded separately. See .planning/v1.0-MILESTONE-AUDIT.md.
+The v1.0 audit's open items are provider-backed task execution and FCM wiring. Production LAN closed in Phase 8 on automated and desktop interop evidence; on-device acceptance is open. Device and Fly account gaps are recorded separately. See .planning/v1.0-MILESTONE-AUDIT.md.
+
+Phone state and a browser FSB install share ~/.fsb/bridge-auth.json, and an installed browser FSB server reads the file as invalid once the phone server has written to it. Present since Phase 2, found in Phase 8. The phone state needs its own file.
+
+The signed release candidate in .context/release/ predates Phase 8 and needs a rebuild to carry Wi-Fi pairing.
 
 ## Deferred Items
 
@@ -100,5 +105,5 @@ The v1.0 audit found incomplete production LAN, provider-backed task execution, 
 ## Session Continuity
 
 Last session: 2026-12-11T13:26:51.208Z
-Stopped at: Completed 08-03-PLAN.md
+Stopped at: Phase 8 complete; v1.0 audit gaps remain open
 Resume file: None
