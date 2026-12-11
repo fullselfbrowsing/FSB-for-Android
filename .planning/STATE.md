@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Whole architecture
-current_phase: 6
-current_phase_name: Capabilities, replay, classifier
+current_phase: 7
+current_phase_name: Distribution record
 status: ready_to_plan
-stopped_at: Phase 5 complete (2/2) — ready to discuss Phase 6
-last_updated: 2026-12-11T08:44:46.365215Z
-last_activity: 2026-12-11 -- Phase 5 completed
+stopped_at: Phase 6 complete (2/2) — ready to discuss Phase 7
+last_updated: 2026-12-11T08:57:29.238801Z
+last_activity: 2026-12-11 -- Phase 6 completed
 progress:
   total_phases: 7
-  completed_phases: 5
-  total_plans: 21
-  completed_plans: 21
-  percent: 71
+  completed_phases: 6
+  total_plans: 23
+  completed_plans: 23
+  percent: 86
 ---
 
 # Project State
@@ -23,25 +23,25 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A coding agent completes a real cross-app task on the user's own Android phone over the existing FSB MCP contract, with the accessibility tree as the snapshot and the agent's round trip as the slow part.
-**Current focus:** Phase 6 — Capabilities, replay, classifier
+**Current focus:** Phase 7 — Distribution record
 
 ## Current Position
 
-Phase: 6 of 7 (Capabilities, replay, classifier)
+Phase: 7 of 7 (Distribution record)
 Plan: 0/0 complete
 Status: Ready to plan
 Last activity: 2026-12-11
-Progress: [███████░░░] 71%
+Progress: [█████████░] 86%
 
-**Current Phase:** 6
-**Current Phase Name:** Capabilities, replay, classifier
+**Current Phase:** 7
+**Current Phase Name:** Distribution record
 **Total Phases:** 7
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 21
+- Total plans completed: 23
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -55,6 +55,7 @@ Progress: [███████░░░] 71%
 | 3 | 9 | - | - |
 | 4 | 6 | - | - |
 | 5 | 2 | - | - |
+| 6 | 2 | - | - |
 
 **Recent Trend:**
 
@@ -88,6 +89,6 @@ None yet. A missing device or Fly credential is a log line, not a blocker.
 
 ## Session Continuity
 
-Last session: 2026-12-11T08:44:46.365215Z
-Stopped at: Phase 5 completed
+Last session: 2026-12-11T08:57:29.238801Z
+Stopped at: Phase 6 completed
 Resume file: .planning/ROADMAP.md

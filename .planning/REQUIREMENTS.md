@@ -81,10 +81,10 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **RD-VAULT**: list_credentials, fill_credential, list_payment_methods, and use_payment_method use Android Keystore and biometric unlock. The model sees ids and masked metadata only. Raw secrets never cross the socket.
 - [x] **RD-TRIGGERS**: trigger, stop_trigger, get_trigger_status, and list_triggers run live-observe on the accessibility stream. refresh-poll is not implemented.
 - [x] **RD-MEMORY**: search_memory, get_memory_stats, and get_site_guide are keyed by package. The store is 500 entries, 8 MB, keyword plus recency. Guides exist for a dozen apps chosen in planning.
-- [ ] **RD-CATALOG**: search_capabilities and invoke_capability use the existing descriptor shape, backed by intents, deep links, app shortcuts, and RemoteInput. EXECUTE_APP_FUNCTIONS is not requested.
-- [ ] **RD-REPLAY**: Session read tools and a signed fsb-lattice-replay/v1 replay exist. Replay starts only after one on-phone approval card. Messaging text is not stored.
-- [ ] **RD-CLASSIFIER**: An injection classifier can flag a fixture screen, unbind the service, and explain. Unsure means self-disable. The model does not decide that a screen is safe.
-- [ ] **RD-DATAMARK**: Logs, replay, and capability echoes use the same untrusted-content marking as live tree tools.
+- [x] **RD-CATALOG**: search_capabilities and invoke_capability use the existing descriptor shape, backed by intents, deep links, app shortcuts, and RemoteInput. EXECUTE_APP_FUNCTIONS is not requested.
+- [x] **RD-REPLAY**: Session read tools and a signed fsb-lattice-replay/v1 replay exist. Replay starts only after one on-phone approval card. Messaging text is not stored.
+- [x] **RD-CLASSIFIER**: An injection classifier can flag a fixture screen, unbind the service, and explain. Unsure means self-disable. The model does not decide that a screen is safe.
+- [x] **RD-DATAMARK**: Logs, replay, and capability echoes use the same untrusted-content marking as live tree tools.
 - [ ] **RD-RELEASE**: A signed release APK is produced for GitHub Releases. If a verified-developer account cannot be created in this run, that gap is logged and the signed APK still exists.
 - [ ] **RD-ADB-DEFAULT**: install --phone is the documented default install path, including the Restricted Settings tap and the reboot limitation. Docs do not claim ADB skips Restricted Settings.
 - [ ] **RD-LIMITED**: The limited-distribution tester path is documented from the official FAQ read at planning time. The device cap is not hardcoded as 20.
@@ -117,11 +117,11 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TOOL-D23**: complete_task closes the recorder session.
 - [x] **TOOL-D24**: partial_task closes the recorder session.
 - [x] **TOOL-D25**: fail_task closes the recorder session.
-- [ ] **TOOL-D26**: list_sessions reads the Kotlin recorder.
-- [ ] **TOOL-D27**: get_session_detail reads one recorded session.
-- [ ] **TOOL-D28**: get_session_replay returns the replay manifest.
-- [ ] **TOOL-D29**: replay_session runs only after one on-phone approval card.
-- [ ] **TOOL-D30**: get_logs returns logs without messaging-app message bodies.
+- [x] **TOOL-D26**: list_sessions reads the Kotlin recorder.
+- [x] **TOOL-D27**: get_session_detail reads one recorded session.
+- [x] **TOOL-D28**: get_session_replay returns the replay manifest.
+- [x] **TOOL-D29**: replay_session runs only after one on-phone approval card.
+- [x] **TOOL-D30**: get_logs returns logs without messaging-app message bodies.
 - [x] **TOOL-D31**: search_memory searches package-keyed memory.
 - [x] **TOOL-D32**: get_memory_stats returns the memory store stats.
 - [x] **TOOL-D33**: start_visual_session remains the existing TOOL_REMOVED stub.
@@ -154,8 +154,8 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TOOL-A24**: fill_credential unlocks the Keystore with biometrics and fills on the phone. The secret never crosses the socket.
 - [x] **TOOL-A25**: list_payment_methods returns ids and masked metadata only.
 - [x] **TOOL-A26**: use_payment_method requires the on-phone confirmation gate and fills on the phone.
-- [ ] **TOOL-A27**: search_capabilities searches the existing descriptor format, with service as a package.
-- [ ] **TOOL-A28**: invoke_capability executes an intent, deep link, app shortcut, or RemoteInput, and a RemoteInput reply hits the send gate.
+- [x] **TOOL-A27**: search_capabilities searches the existing descriptor format, with service as a package.
+- [x] **TOOL-A28**: invoke_capability executes an intent, deep link, app shortcut, or RemoteInput, and a RemoteInput reply hits the send gate.
 ### Hidden tools
 
 - [x] **TOOL-H01**: hover is absent from the phone surface.
@@ -261,10 +261,10 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | RD-VAULT | Phase 5 | Complete |
 | RD-TRIGGERS | Phase 5 | Complete |
 | RD-MEMORY | Phase 5 | Complete |
-| RD-CATALOG | Phase 6 | Pending |
-| RD-REPLAY | Phase 6 | Pending |
-| RD-CLASSIFIER | Phase 6 | Pending |
-| RD-DATAMARK | Phase 6 | Pending |
+| RD-CATALOG | Phase 6 | Complete |
+| RD-REPLAY | Phase 6 | Complete |
+| RD-CLASSIFIER | Phase 6 | Complete |
+| RD-DATAMARK | Phase 6 | Complete |
 | RD-RELEASE | Phase 7 | Pending |
 | RD-ADB-DEFAULT | Phase 7 | Pending |
 | RD-LIMITED | Phase 7 | Pending |
@@ -295,11 +295,11 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-D23 | Phase 3 | Complete |
 | TOOL-D24 | Phase 3 | Complete |
 | TOOL-D25 | Phase 3 | Complete |
-| TOOL-D26 | Phase 6 | Pending |
-| TOOL-D27 | Phase 6 | Pending |
-| TOOL-D28 | Phase 6 | Pending |
-| TOOL-D29 | Phase 6 | Pending |
-| TOOL-D30 | Phase 6 | Pending |
+| TOOL-D26 | Phase 6 | Complete |
+| TOOL-D27 | Phase 6 | Complete |
+| TOOL-D28 | Phase 6 | Complete |
+| TOOL-D29 | Phase 6 | Complete |
+| TOOL-D30 | Phase 6 | Complete |
 | TOOL-D31 | Phase 5 | Complete |
 | TOOL-D32 | Phase 5 | Complete |
 | TOOL-D33 | Phase 3 | Complete |
@@ -330,8 +330,8 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-A24 | Phase 5 | Complete |
 | TOOL-A25 | Phase 5 | Complete |
 | TOOL-A26 | Phase 5 | Complete |
-| TOOL-A27 | Phase 6 | Pending |
-| TOOL-A28 | Phase 6 | Pending |
+| TOOL-A27 | Phase 6 | Complete |
+| TOOL-A28 | Phase 6 | Complete |
 | TOOL-H01 | Phase 3 | Complete |
 | TOOL-H02 | Phase 3 | Complete |
 | TOOL-H03 | Phase 3 | Complete |
