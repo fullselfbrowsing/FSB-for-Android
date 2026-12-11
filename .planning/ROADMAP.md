@@ -268,19 +268,19 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
 **Requirements**: TS-LAN
 **Success Criteria** (what must be TRUE):
 
-  1. fsb-mcp-server --phone starts the separate listener with TLS on port 7226 unless --no-lan is passed, and new WebSocketBridge({ host: '0.0.0.0' }) still throws BRIDGE_NON_LOOPBACK_BIND.
+  1. fsb-mcp-server --phone starts the separate listener with TLS on port 7227 unless --no-lan is passed, and new WebSocketBridge({ host: '0.0.0.0' }) still throws BRIDGE_NON_LOOPBACK_BIND.
   2. The listener refuses to start on a non-loopback host without TLS, and it drops a peer whose address is not private or loopback before the upgrade.
   3. pair --phone prints a 60-second QR with purpose fsb-device-lan, a wss:// dial on a private IPv4 address, and the certificate's SHA-256 fingerprint; --usb still prints the loopback QR.
   4. The phone accepts that QR only for a private IPv4 wss:// dial with a well-formed fingerprint, completes TLS only when the server certificate matches the fingerprint, and never opens a Wi-Fi dial without one.
   5. A phone attached through the listener receives calls when another process owns port 7225, and it reconnects with device:auth over the same pinned TLS after the server restarts.
   6. If no phone or emulator is available for the end-to-end check, that gap is logged in android/DEVICE-GAP.md and the automated checks still pass.
 
-**Plans:** 0/3 plans complete
+**Plans:** 1/3 plans executed
 
 Plans:
 **Wave 1**
 
-- [ ] 08-01-PLAN.md — Certificate, TLS listener, phone-mode startup, and the Wi-Fi code from pair --phone
+- [x] 08-01-PLAN.md — Certificate, TLS listener, phone-mode startup, and the Wi-Fi code from pair --phone
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -307,7 +307,7 @@ Relay fallback when Wi-Fi fails, automatic discovery after an address change, an
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
-| 8. Wi-Fi pairing | 0/3 | Planned | - |
+| 8. Wi-Fi pairing | 1/3 | In Progress|  |
 
 Split work, not a second mapping: The separate listener for TS-LAN is proven in Phase 2; that ID closes in Phase 8, when the listener starts in production and the phone dials it. TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 

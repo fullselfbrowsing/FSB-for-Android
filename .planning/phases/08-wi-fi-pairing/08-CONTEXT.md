@@ -20,15 +20,15 @@ This phase does not add relay fallback, automatic discovery of the computer, or 
 - **D-01:** The Wi-Fi connection is TLS (`wss://`). The server certificate is self-signed. The QR carries the certificate's SHA-256 fingerprint as `fp`, base64url, 43 characters. The phone trusts a server only when the leaf certificate's SHA-256 equals `fp`.
 - **D-02:** The certificate is made by a small encoder in the vendored server. Node's `crypto` makes the P-256 key and the ECDSA SHA-256 signature. No new npm dependency and no `openssl` call.
 - **D-03:** Key, certificate, and fingerprint live in `~/.fsb/lan-identity.json`, mode 0600, directory 0700. The file is created once with an exclusive create so two processes converge on one identity. It is not stored in `bridge-auth.json`.
-- **D-04:** The hub stays loopback-only. `new WebSocketBridge({ host: '0.0.0.0' })` still throws `BRIDGE_NON_LOOPBACK_BIND`. The Wi-Fi listener is the separate `LanListener` on port 7226.
+- **D-04:** The hub stays loopback-only. `new WebSocketBridge({ host: '0.0.0.0' })` still throws `BRIDGE_NON_LOOPBACK_BIND`. The Wi-Fi listener is the separate `LanListener` on port 7227. The port was 7226 when this phase was planned; execution found that 7226 is `NATIVE_HOST_SERVICE_PORT` and the default `serve` port of the same server, held by any browser FSB install on the computer, so the listener moved to 7227 on 2026-12-11.
 
 ### Listener
-- **D-05:** In `--phone` stdio mode the listener starts automatically on `0.0.0.0:7226` with TLS. `--no-lan` turns it off. On `EADDRINUSE` it retries every 5 seconds so a second process takes over when the first exits. It logs to stderr only, because stdout is the MCP channel.
+- **D-05:** In `--phone` stdio mode the listener starts automatically on `0.0.0.0:7227` with TLS. `--no-lan` turns it off. On `EADDRINUSE` it retries every 5 seconds so a second process takes over when the first exits. It logs to stderr only, because stdout is the MCP channel.
 - **D-06:** The listener refuses to start on a non-loopback host without TLS. It drops a peer whose address is not private or loopback before the upgrade. It caps sockets waiting for their first frame at 8. The existing first-frame handling, `consumePairingToken`, and `compareSecret` paths are reused unchanged.
 - **D-07:** `sendAndWait` in `bridge.ts` sends to a locally attached phone socket and records it in `pendingTargets` whatever the bridge mode. A phone attached through the listener must receive calls when another process owns port 7225.
 
 ### Pairing commands
-- **D-08:** `pair --phone` prints a 60-second Wi-Fi QR by default: `{"v":1,"purpose":"fsb-device-lan","token","exp","dial":"wss://<private IPv4>:7226","fp"}`. It prints the chosen address and warns when nothing answers on `127.0.0.1:7226`. `--usb` prints the existing loopback QR. `--host <ip>` overrides the address.
+- **D-08:** `pair --phone` prints a 60-second Wi-Fi QR by default: `{"v":1,"purpose":"fsb-device-lan","token","exp","dial":"wss://<private IPv4>:7227","fp"}`. It prints the chosen address and warns when nothing answers on `127.0.0.1:7227`. `--usb` prints the existing loopback QR. `--host <ip>` overrides the address.
 - **D-09:** The computer's address is the default-route address when it is private (10/8, 172.16/12, 192.168/16, 169.254/16), otherwise the first private IPv4 from `os.networkInterfaces()`.
 - **D-10:** `install --phone` prints the Wi-Fi QR for a physical device when a private address exists. It keeps the loopback QR for `emulator-*` serials and for `--usb`. `adb reverse tcp:7225 tcp:7225` still runs.
 - **D-11:** `issuePairingToken` takes optional `purpose` and `fp` and puts them in the QR payload. The stored token record keeps exactly `token`, `exp`, and `dial`.
