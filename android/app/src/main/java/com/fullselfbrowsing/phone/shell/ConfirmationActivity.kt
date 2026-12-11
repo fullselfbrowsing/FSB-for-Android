@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -40,6 +42,7 @@ class ConfirmationActivity : ComponentActivity() {
                 ConfirmationSheet(
                     packageName = ConfirmationGate.process.pendingPackage,
                     payment = ConfirmationGate.process.pendingTool == "use_payment_method",
+                    details = ConfirmationGate.process.pendingDetails,
                     onConfirm = {
                         ConfirmationGate.process.resolve(true)
                         finish()
@@ -64,20 +67,29 @@ class ConfirmationActivity : ComponentActivity() {
         fun finishIfShowing() {
             shown?.get()?.finish()
         }
+
+        fun isShowing(): Boolean = shown?.get() != null
     }
 }
 
 @Composable
-private fun ConfirmationSheet(packageName: String?, payment: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun ConfirmationSheet(
+    packageName: String?,
+    payment: Boolean,
+    details: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars)
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
     ) {
         Text(text = if (payment) "Fill a saved card" else "Confirm this action", color = FsbTokens.color(FsbTokens.productAccent))
         Spacer(modifier = Modifier.height(12.dp))
-        Text(text = if (payment) "The agent wants to fill a card number in $packageName." else
+        Text(text = details ?: if (payment) "The agent wants to fill a card number in $packageName." else
             "The agent is waiting. This button is not a tool the agent can call.")
         Spacer(modifier = Modifier.height(24.dp))
         Button(

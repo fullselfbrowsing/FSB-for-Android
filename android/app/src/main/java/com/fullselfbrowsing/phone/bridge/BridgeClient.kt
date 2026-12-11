@@ -32,6 +32,7 @@ class BridgeClient(
     var perceptionHandler: ((String) -> HandleResult)? = null
     var phoneToolHandler: ((String) -> HandleResult?)? = null
     var privateSurfaceVisible: () -> Boolean = { false }
+    var screenGuard: () -> String? = { null }
     var onDisconnected: () -> Unit = {}
     var onConfirmation: ((String) -> Unit)? = null
     var onRefusal: ((String) -> Unit)? = null
@@ -78,6 +79,8 @@ class BridgeClient(
             return HandleResult(success = true, errorCode = null, payload = mapOf("pong" to true))
         }
         if (privateSurfaceVisible()) return HandleResult(false, "confirmation_pending")
+        if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
+        screenGuard()?.let { return HandleResult(false, it) }
         phoneToolHandler?.invoke(raw)?.let { return it }
         if (sessionPurpose == PairingPayload.RELAY && (type == "mcp:start-task" || tool == "stop_task" || tool == "get_task_status")) {
             val handle = EnvelopeCodec.field(raw, "handle") ?: "task"
@@ -157,7 +160,7 @@ class BridgeClient(
 
     @Synchronized
     fun sendResult(id: String, result: HandleResult, generation: Long = connectionGeneration) {
-        if (dropped || generation != connectionGeneration) return
+        if (dropped || generation != connectionGeneration || (supervisor.selfDisabled && result.success)) return
         val open = socket ?: return
         open.send(resultJson(id, result))
     }
@@ -212,7 +215,7 @@ class BridgeClient(
         }
         if (type == "mcp:pong") return
         val result = handle(text)
-        if (result.hold || webSocket !== socket || dropped) return
+        if (result.hold || webSocket !== socket || dropped || (supervisor.selfDisabled && result.success)) return
         val id = EnvelopeCodec.field(text, "id") ?: return
         webSocket.send(resultJson(id, result))
     }

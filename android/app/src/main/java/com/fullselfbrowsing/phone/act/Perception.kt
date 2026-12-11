@@ -26,6 +26,7 @@ class Perception(
     var captureSink: (() -> String?)? = null
     var beforeCapture: () -> Unit = {}
     var sheetVisible: () -> Boolean = { false }
+    var screenGuard: (Fixture) -> String? = { null }
 
     fun handle(raw: String): PerceptionResult {
         val type = EnvelopeCodec.field(raw, "type") ?: ""
@@ -46,6 +47,7 @@ class Perception(
             )
         }
         val current = live?.invoke() ?: fixture
+        screenGuard(current)?.let { return PerceptionResult(false, "", errorCode = it) }
         if (type == "mcp:get-dom") {
             val cap = DomProjector.cap(raw)
             val text = DomProjector.project(current.nodes, cap, secrets)

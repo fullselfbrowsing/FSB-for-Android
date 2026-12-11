@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.session.MediaSession
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
 import com.fullselfbrowsing.phone.act.ActionEnvironment
 import com.fullselfbrowsing.phone.act.ActionExecutor
 import com.fullselfbrowsing.phone.act.ActionResult
@@ -23,6 +24,9 @@ import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
 import com.fullselfbrowsing.phone.bridge.HandleResult
 import com.fullselfbrowsing.phone.bridge.PendingPair
 import com.fullselfbrowsing.phone.bridge.TokenStore
+import com.fullselfbrowsing.phone.capability.CapabilityController
+import com.fullselfbrowsing.phone.capability.CapabilityForeground
+import com.fullselfbrowsing.phone.capability.ReplyGrant
 import com.fullselfbrowsing.phone.indicator.AgentNotifier
 import com.fullselfbrowsing.phone.indicator.KillSwitch
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
@@ -39,11 +43,14 @@ import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
 import com.fullselfbrowsing.phone.safety.ConfirmationGate
 import com.fullselfbrowsing.phone.safety.DataMark
+import com.fullselfbrowsing.phone.safety.InjectionHook
+import com.fullselfbrowsing.phone.safety.HookResult
 import com.fullselfbrowsing.phone.safety.NoGoList
 import com.fullselfbrowsing.phone.safety.PauseLatch
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import com.fullselfbrowsing.phone.safety.TypedSecrets
 import com.fullselfbrowsing.phone.shell.ConfirmationActivity
+import com.fullselfbrowsing.phone.shell.ReplyGrantActivity
 import com.fullselfbrowsing.phone.shell.VaultActivity
 import com.fullselfbrowsing.phone.trigger.LiveTriggers
 import com.fullselfbrowsing.phone.vault.VaultController
@@ -65,6 +72,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val memory by lazy { PackageMemory(File(filesDir, "package-memory.tsv")) }
     private val triggers = LiveTriggers(refs, secrets)
     private val catalog = AppCatalog(emptyList())
+    private val capabilities by lazy {
+        CapabilityController(
+            this,
+            { foregroundInfo().let { CapabilityForeground(it.packageName, it.windowId) } },
+            ::locked,
+            ::showGate,
+        )
+    }
     internal val vault by lazy {
         VaultController(
             service = this,
@@ -75,7 +90,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         )
     }
     private var pendingRaw: String? = null
-    private var gateVisible = false
+    @Volatile private var gateVisible = false
     private lateinit var notifier: AgentNotifier
     private var mediaSession: MediaSession? = null
 
@@ -85,10 +100,14 @@ class PhoneAccessibilityService : AccessibilityService() {
             client.contextProvider = { raw -> actionContext(raw) }
             client.actionHandler = { raw -> dispatchAction(raw) }
             client.perceptionHandler = { raw -> dispatchPerception(raw) }
-            client.phoneToolHandler = { raw -> vault.handle(raw) ?: dispatchObservation(raw) }
-            client.privateSurfaceVisible = ::vaultSurfaceProtected
+            client.phoneToolHandler = { raw -> vault.handle(raw) ?: capabilities.handle(raw) ?: dispatchObservation(raw) }
+            client.privateSurfaceVisible = {
+                vaultSurfaceProtected() || capabilities.busy || ReplyGrantActivity.isShowing()
+            }
+            client.screenGuard = { screenRefusal(readWindows()) }
             client.onDisconnected = {
                 vault.disconnect()
+                capabilities.disconnect()
                 triggers.clear()
             }
             client.onConfirmation = { raw ->
@@ -150,15 +169,20 @@ class PhoneAccessibilityService : AccessibilityService() {
                 serviceInfo = info
             }
         }
-        platformSink.performOn = { ref, action -> !vaultSurfaceProtected() && liveTree.perform(ref, action) }
-        platformSink.surfaceProtected = ::vaultSurfaceProtected
+        platformSink.performOn = { ref, action -> !platformSink.surfaceProtected() && liveTree.perform(ref, action) }
+        platformSink.surfaceProtected = {
+            supervisor.selfDisabled || vaultSurfaceProtected() || ReplyGrantActivity.isShowing()
+        }
+        perception.screenGuard = { fixture -> screenRefusal(fixture.nodes) }
         platformSink.boundsOf = { ref -> liveTree.bounds(ref) }
         perception.captureSink = {
             if (vaultSurfaceProtected() || vault.containsFilledSecrets) null else {
-                ScreenshotGrab.grab(this).takeUnless { vaultSurfaceProtected() || vault.containsFilledSecrets }
+                ScreenshotGrab.grab(this).takeUnless {
+                    vaultSurfaceProtected() || vault.containsFilledSecrets || screenRefusal(readWindows()) != null
+                }
             }
         }
-        perception.sheetVisible = { gateVisible || vaultSurfaceProtected() }
+        perception.sheetVisible = { gateVisible || vaultSurfaceProtected() || ReplyGrantActivity.isShowing() }
         perception.beforeCapture = {
             val info = foregroundInfo()
             perception.packageName = info.packageName
@@ -168,6 +192,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             gateVisible = false
             ConfirmationActivity.finishIfShowing()
             if (vault.resolvePayment(approved)) return@resolved
+            if (capabilities.resolveApproval(approved)) return@resolved
             val raw = pendingRaw
             pendingRaw = null
             val id = raw?.let { EnvelopeCodec.field(it, "id") }
@@ -182,6 +207,20 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         notifier = AgentNotifier(this, badge)
         notifier.startBound()
+        supervisor.onInjectionBlocked = { result ->
+            mainExecutor.execute {
+                val explanation = if (result == HookResult.Flag) {
+                    "The screen contained instructions aimed at the agent."
+                } else {
+                    "The agent could not verify that the screen instructions were safe."
+                }
+                if (active === this) {
+                    runCatching { notifier.showStopped(explanation) }
+                    runCatching { Toast.makeText(this, "Agent stopped. $explanation", Toast.LENGTH_LONG).show() }
+                    stopAgent()
+                }
+            }
+        }
         catalog.refresh(packageManager)
         try {
             if (AdvancedProtectionProbe.enabled(this) == true) {
@@ -216,6 +255,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         bridge.openPair(token)
     }
 
+    internal fun acceptReplyGrant(reply: ReplyGrant): Boolean {
+        if (!capabilities.accept(reply)) return false
+        pauseLatch.clearFromResumeControl()
+        return true
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == KillSwitch.ACTION) stopAgent()
         return START_STICKY
@@ -226,22 +271,28 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
             val app = foregroundInfo().packageName
             val vaultApproval = vault.busy && (app == packageName || (VaultActivity.visible && app == "com.android.systemui"))
-            if (!vaultApproval) PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
+            val localApproval = app == packageName && (gateVisible || ReplyGrantActivity.isShowing())
+            if (!vaultApproval && !localApproval) PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = foregroundInfo().packageName
             if (NoGoList.refuses(pkg)) {
                 supervisor.selfDisabled = true
                 stopAgent()
+            } else if (canObserveScreen()) {
+                screenRefusal(readWindows())
             }
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (!canObserveScreen()) return
+            val nodes = readWindows()
+            if (screenRefusal(nodes) != null) return
             val pkg = event.packageName?.toString() ?: return
             if (!triggers.hasActive(pkg) || supervisor.selfDisabled || pauseLatch.paused ||
                 supervisor.gate.isPending || gateVisible || vaultSurfaceProtected() ||
                 locked() || bridge.dropped || foregroundInfo().packageName != pkg
             ) return
-            triggers.onContentChanged(pkg, readWindows())
+            triggers.onContentChanged(pkg, nodes)
         }
     }
 
@@ -250,6 +301,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         bridge.shutDown()
         vault.disconnect()
+        capabilities.disconnect()
         mediaSession?.release()
         mediaSession = null
         badge.hide()
@@ -272,6 +324,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             return HandleResult(success = false, errorCode = "no_go")
         }
         val nodes = readWindows()
+        screenRefusal(nodes)?.let { return HandleResult(false, it) }
         refs.publish(nodes)
         val result = projector.project(
             Fixture(
@@ -318,6 +371,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val ref = EnvelopeCodec.field(raw, "ref")
         val pkg = liveTree.packageOf(ref) ?: foregroundInfo().packageName
         val result = executor.execute(raw)
+        if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
         if (result.success) memory.observed(pkg, result.tool)
         return result.toHandle()
     }
@@ -348,7 +402,9 @@ class PhoneAccessibilityService : AccessibilityService() {
         return when (type) {
             "mcp:trigger" -> {
                 if (pauseLatch.paused) return HandleResult(false, "paused")
-                triggers.arm(pkg, readWindows(), payload)
+                val nodes = readWindows()
+                screenRefusal(nodes)?.let { return HandleResult(false, it) }
+                triggers.arm(pkg, nodes, payload)
             }
             "mcp:stop-trigger" -> triggers.stop(payload.optString("trigger_id"))
             "mcp:get-trigger-status" -> triggers.status(payload.optString("trigger_id"))
@@ -414,14 +470,25 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun stopAgent() {
         supervisor.selfDisabled = true
+        gestureSink.cancelInFlight()
         bridge.shutDown()
         vault.disconnect()
+        capabilities.disconnect()
         badge.clearActing()
         badge.hide()
         KillSwitch.revoke(filesDir) { disableSelf() }
     }
 
     private fun vaultSurfaceProtected(): Boolean = vault.busy || VaultActivity.visible
+
+    internal fun screenRefusal(nodes: List<UiNode>): String? {
+        if (supervisor.selfDisabled) return "self_disabled"
+        return if (supervisor.blockInjection(InjectionHook.classifyScreen(nodes))) "screen_injection" else null
+    }
+
+    private fun canObserveScreen(): Boolean =
+        !supervisor.selfDisabled && !bridge.dropped && bridge.connectionGeneration > 0 &&
+            !gateVisible && !vaultSurfaceProtected() && !ReplyGrantActivity.isShowing() && !locked()
 
     companion object {
         private val observationTypes = setOf(

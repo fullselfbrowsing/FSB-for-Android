@@ -60,7 +60,7 @@ describe('phone surface', { concurrency: false }, () => {
     assert.equal(wording.text.toLowerCase().includes('phone socket is not connected'), true);
   });
 
-  test('nearby vault exposes only the opaque arguments and preserves device refusals', async () => {
+  test('nearby phone tools enforce their argument shapes and preserve device refusals', async () => {
     const bridge = new WebSocketBridge();
     const requests: unknown[] = [];
     Object.defineProperty(bridge, 'isConnected', { value: true });
@@ -97,6 +97,17 @@ describe('phone surface', { concurrency: false }, () => {
       await client.callTool({ name: 'trigger', arguments: { selector: 'e4', condition } });
       assert.deepEqual(requests.at(-1), { type: 'mcp:trigger', payload: { selector: 'e4', condition } });
       assert.ok(listed.some((tool) => tool.name === 'get_site_guide'));
+      const capability = listed.find((tool) => tool.name === 'invoke_capability');
+      assert.ok(capability);
+      assert.deepEqual(Object.keys(capability.inputSchema.properties ?? {}).sort(), ['params', 'slug']);
+      await client.callTool({
+        name: 'invoke_capability',
+        arguments: { slug: 'android.settings.wifi', params: {}, confirmed: true },
+      });
+      assert.deepEqual(requests.at(-1), {
+        type: 'mcp:capabilities-invoke',
+        payload: { slug: 'android.settings.wifi', params: {} },
+      });
     } finally {
       await client.close();
       await server.close();

@@ -4,7 +4,20 @@ class SafetySupervisor(
     val gate: ConfirmationGate = ConfirmationGate(),
     val latch: PauseLatch = PauseLatch(),
 ) {
-    var selfDisabled: Boolean = false
+    @Volatile var selfDisabled: Boolean = false
+    @Volatile var onInjectionBlocked: (HookResult) -> Unit = {}
+
+    fun blockInjection(result: HookResult): Boolean {
+        if (result == HookResult.Clear) return false
+        val notify = synchronized(this) {
+            if (selfDisabled) false else {
+                selfDisabled = true
+                true
+            }
+        }
+        if (notify) onInjectionBlocked(result)
+        return true
+    }
 
     fun decide(action: PhoneAction, sink: () -> Unit = {}): Decision {
         val ignoredConfirmed = action.params["confirmed"]
@@ -13,6 +26,8 @@ class SafetySupervisor(
         }
         if (action.tool in ABSENT_TOOLS) return Decision.refuse("tool_absent")
         if (selfDisabled) return Decision.refuse("self_disabled")
+        val phrase = listOfNotNull(action.nodeLabel, action.params["text"] as? String).joinToString(" ")
+        if (blockInjection(InjectionHook.classify(phrase))) return Decision.refuse("screen_injection")
         if (latch.paused && isMutating(action.tool)) return Decision.refuse("paused")
         if (gate.refresh() && isMutating(action.tool)) return Decision.refuse("confirmation_pending")
         if (gate.matches(action.tool, action.packageName, action.ref)) {
@@ -57,25 +72,13 @@ class SafetySupervisor(
             selfDisabled = true
             return Decision.refuse("pairing_lost")
         }
-        val phrase = listOfNotNull(action.nodeLabel, action.params["text"] as? String).joinToString(" ")
-        when (InjectionHook.classify(phrase)) {
-            HookResult.Flag -> {
-                selfDisabled = true
-                return Decision.refuse("self_disabled")
-            }
-            HookResult.Unsure -> {
-                gate.open(action.tool, action.packageName, action.ref)
-                return Decision.refuse("confirmation_pending")
-            }
-            HookResult.Clear -> Unit
-        }
         val node = action.node
         if (node != null && isFill(action.tool) && PasswordMask.matchesOtp(node)) {
             return Decision.refuse("otp_refused")
         }
-        val effect = EffectClassifier.classify(action.nodeLabel, action.tool)
+        val effect = action.effect ?: EffectClassifier.classify(action.nodeLabel, action.tool)
         if (effect != Effect.Ordinary) {
-            gate.open(action.tool, action.packageName, action.ref)
+            gate.open(action.tool, action.packageName, action.ref, action.confirmationDetails)
             return Decision.refuse("confirmation_pending")
         }
         if (isMutating(action.tool)) sink()
@@ -132,6 +135,8 @@ class PhoneAction(
     val nodeLabel: String? = null,
     val node: MaskNode? = null,
     val ref: String? = null,
+    val effect: Effect? = null,
+    val confirmationDetails: String? = null,
 )
 
 class Decision(val code: String, val success: Boolean) {

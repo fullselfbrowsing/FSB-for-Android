@@ -1,0 +1,263 @@
+package com.fullselfbrowsing.phone.capability
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.fullselfbrowsing.phone.PhoneAccessibilityService
+import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
+import com.fullselfbrowsing.phone.bridge.HandleResult
+import com.fullselfbrowsing.phone.safety.Effect
+import com.fullselfbrowsing.phone.safety.NoGoList
+import com.fullselfbrowsing.phone.safety.PhoneAction
+import com.fullselfbrowsing.phone.shell.ConfirmationActivity
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal data class CapabilityForeground(val packageName: String, val windowId: Int)
+
+internal class CapabilityController(
+    private val service: PhoneAccessibilityService,
+    private val foreground: () -> CapabilityForeground,
+    private val locked: () -> Boolean,
+    private val showGate: () -> Unit,
+) {
+    private val catalog = CapabilityCatalog(service)
+    private val main = Handler(Looper.getMainLooper())
+    private val inFlight = AtomicBoolean()
+    @Volatile private var offeredReply: ReplyGrant? = null
+    private var pending: Pending? = null
+    private val supervisor get() = service.supervisor
+    private val gate get() = supervisor.gate
+
+    val busy: Boolean get() = inFlight.get()
+
+    fun accept(reply: ReplyGrant): Boolean {
+        if (busy || gate.isPending || supervisor.selfDisabled || locked() ||
+            !connected(reply.generation) || !reply.isValid(service)
+        ) return false
+        offeredReply = reply
+        return true
+    }
+
+    fun handle(raw: String): HandleResult? {
+        val type = EnvelopeCodec.field(raw, "type")
+        if (type != SEARCH && type != INVOKE) return null
+        val envelope = runCatching { JSONObject(raw) }.getOrNull() ?: return failure("invalid_arguments")
+        val payload = envelope.optJSONObject("payload") ?: return failure("invalid_arguments")
+        val generation = service.bridge.connectionGeneration
+        if (locked() || !connected(generation) || supervisor.selfDisabled) return failure("capability_unavailable")
+        if (type == SEARCH) {
+            val origin = foreground().packageName
+            if (NoGoList.refuses(origin)) return failure("capability_unavailable")
+            return search(payload, origin, generation)
+        }
+        val slug = (payload.opt("slug") as? String)?.takeIf { it.matches(slugPattern) }
+            ?: return failure("invalid_arguments")
+        val params = payload.optJSONObject("params")
+        if (payload.has("params") && params == null) return failure("invalid_arguments")
+        val id = envelope.opt("id") as? String ?: return failure("invalid_arguments")
+        if (!inFlight.compareAndSet(false, true)) return failure("confirmation_pending")
+        val request = Request(id, generation, slug, params)
+        main.post { prepare(request) }
+        return HandleResult(false, "confirmation_pending", hold = true)
+    }
+
+    private fun search(payload: JSONObject, foreground: String, generation: Long): HandleResult {
+        val query = (payload.opt("query") as? String)?.takeIf { it.length <= 250 }
+            ?: return failure("invalid_arguments")
+        val serviceName = payload.optString("service").ifBlank { payload.optString("origin") }.ifBlank { null }
+        if (serviceName != null && !packageNamePattern.matches(serviceName)) return failure("invalid_arguments")
+        val limit = payload.optInt("topN", 5).coerceIn(1, 5)
+        val matches = catalog.search(query, serviceName, foreground, activeReply(generation)).take(limit)
+        return HandleResult(true, null, mapOf("results" to matches.map { it.descriptor() }))
+    }
+
+    private fun prepare(request: Request) {
+        if (!connected(request.generation) || locked() || supervisor.selfDisabled || supervisor.latch.paused) {
+            complete(request, failure("capability_unavailable"))
+            return
+        }
+        if (gate.refresh() || ConfirmationActivity.isShowing()) {
+            complete(request, failure("confirmation_pending"))
+            return
+        }
+        val source = foreground()
+        if (source.packageName == service.packageName || NoGoList.refuses(source.packageName) || source.windowId == 0) {
+            complete(request, failure("capability_unavailable"))
+            return
+        }
+        val reply = activeReply(request.generation)
+        val definition = catalog.describe(request.slug, reply)
+        if (definition == null) {
+            val code = when {
+                request.slug.startsWith("remote-input.") -> "remote_input_unavailable"
+                request.slug.startsWith("shortcut.") -> "app_shortcut_unavailable"
+                else -> "capability_not_found"
+            }
+            complete(request, failure(code))
+            return
+        }
+        val parameter = definition.parseParameter(request.params)
+        if (parameter == null) {
+            complete(request, failure("invalid_arguments"))
+            return
+        }
+        val resolved = runCatching { catalog.resolve(definition, parameter, reply) }.getOrNull()
+        if (resolved == null) {
+            complete(request, failure(unavailable(definition)))
+            return
+        }
+        service.screenRefusal(service.readWindows())?.let {
+            complete(request, failure(it))
+            return
+        }
+        val approval = Pending(
+            request, definition, parameter, resolved.identity, resolved.details, source,
+            UUID.randomUUID().toString(), SystemClock.elapsedRealtime() + APPROVAL_MS,
+        )
+        val decision = supervisor.decide(action(approval, resolved))
+        if (decision.code != "confirmation_pending" || gate.pendingTool != TOOL) {
+            complete(request, failure(decision.code))
+            return
+        }
+        pending = approval
+        if (runCatching(showGate).isFailure) {
+            gate.resolve(false)
+            return
+        }
+        main.postDelayed({
+            if (pending === approval && gate.pendingTool == TOOL) gate.resolve(false)
+        }, APPROVAL_MS)
+    }
+
+    fun resolveApproval(approved: Boolean): Boolean {
+        val approval = pending ?: return false
+        if (!approved || !gate.matches(TOOL, approval.definition.service, approval.ref)) {
+            gate.clearApproval()
+            complete(approval.request, failure("confirmation_denied"))
+        } else {
+            resumeAfterDismissal(approval)
+        }
+        return true
+    }
+
+    private fun resumeAfterDismissal(approval: Pending) {
+        if (pending !== approval) return
+        if (SystemClock.elapsedRealtime() >= approval.expiresAt ||
+            !connected(approval.request.generation) || locked() || supervisor.selfDisabled || supervisor.latch.paused
+        ) {
+            gate.clearApproval()
+            complete(approval.request, failure("approval_expired"))
+            return
+        }
+        val current = foreground()
+        if (current.packageName == service.packageName || ConfirmationActivity.isShowing()) {
+            main.postDelayed({ resumeAfterDismissal(approval) }, 50)
+            return
+        }
+        if (current != approval.source) {
+            gate.clearApproval()
+            complete(approval.request, failure("foreground_changed"))
+            return
+        }
+        execute(approval)
+    }
+
+    private fun execute(approval: Pending) {
+        val request = approval.request
+        val reply = activeReply(request.generation)
+        val resolved = runCatching { catalog.resolve(approval.definition, approval.parameter, reply) }.getOrNull()
+        if (resolved == null || resolved.identity != approval.targetIdentity || resolved.details != approval.details) {
+            gate.clearApproval()
+            complete(request, failure(unavailable(approval.definition)))
+            return
+        }
+        val screenError = service.screenRefusal(service.readWindows())
+        if (screenError != null || !gate.matches(TOOL, approval.definition.service, approval.ref)) {
+            gate.clearApproval()
+            complete(request, failure(screenError ?: "confirmation_required"))
+            return
+        }
+        val decision = supervisor.decide(action(approval, resolved))
+        if (!decision.success) {
+            gate.clearApproval()
+            complete(request, failure(decision.code))
+            return
+        }
+        if (foreground() != approval.source || !connected(request.generation) ||
+            locked() || supervisor.selfDisabled || supervisor.latch.paused
+        ) {
+            complete(request, failure("capability_unavailable"))
+            return
+        }
+        if (resolved.effect == Effect.Send) offeredReply = null
+        val dispatched = runCatching(resolved.launch).isSuccess
+        val result = if (dispatched) {
+            HandleResult(true, null, mapOf("slug" to approval.definition.slug, "service" to approval.definition.service))
+        } else failure(unavailable(approval.definition))
+        complete(request, result)
+    }
+
+    fun disconnect() {
+        offeredReply = null
+        main.post {
+            val approval = pending ?: return@post
+            if (gate.pendingTool == TOOL) {
+                gate.resolve(false)
+            } else {
+                gate.clearApproval()
+                complete(approval.request, failure("device_disconnected"))
+            }
+        }
+    }
+
+    private fun action(approval: Pending, resolved: ResolvedCapability) = PhoneAction(
+        tool = TOOL,
+        packageName = approval.definition.service,
+        ref = approval.ref,
+        effect = resolved.effect,
+        confirmationDetails = approval.details,
+        params = mapOf("locked" to locked(), "pairingLost" to !connected(approval.request.generation)),
+    )
+
+    private fun connected(generation: Long): Boolean =
+        generation > 0 && generation == service.bridge.connectionGeneration && !service.bridge.dropped &&
+            service.bridge.reconnectAuth().ok
+
+    private fun activeReply(generation: Long): ReplyGrant? =
+        offeredReply?.takeIf { it.generation == generation && it.isValid(service) }
+
+    private fun complete(request: Request, result: HandleResult) {
+        pending = null
+        inFlight.set(false)
+        service.bridge.sendResult(request.id, result, request.generation)
+    }
+
+    private fun unavailable(definition: Capability): String = when (definition.backing) {
+        Backing.Reply -> "remote_input_unavailable"
+        Backing.Shortcut -> "app_shortcut_unavailable"
+        else -> "capability_unavailable"
+    }
+
+    private data class Request(val id: String, val generation: Long, val slug: String, val params: JSONObject?)
+    private data class Pending(
+        val request: Request,
+        val definition: Capability,
+        val parameter: String,
+        val targetIdentity: String,
+        val details: String,
+        val source: CapabilityForeground,
+        val ref: String,
+        val expiresAt: Long,
+    )
+
+    private companion object {
+        const val SEARCH = "mcp:capabilities-search"
+        const val INVOKE = "mcp:capabilities-invoke"
+        const val TOOL = "invoke_capability"
+        const val APPROVAL_MS = 35_000L
+        val slugPattern = Regex("[a-zA-Z0-9_.-]{1,180}")
+        fun failure(code: String) = HandleResult(false, code)
+    }
+}

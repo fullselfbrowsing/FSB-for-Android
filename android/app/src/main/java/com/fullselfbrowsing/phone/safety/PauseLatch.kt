@@ -1,7 +1,7 @@
 package com.fullselfbrowsing.phone.safety
 
 class PauseLatch {
-    var paused: Boolean = false
+    @Volatile var paused: Boolean = false
         private set
 
     fun trip() {

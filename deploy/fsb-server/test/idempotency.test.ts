@@ -151,6 +151,27 @@ describe('invocation idempotency', { concurrency: false }, () => {
       await harness.close();
     }
   });
+
+  test('remote capability invoke preserves the device contract without model approval', async () => {
+    const harness = await startHarness();
+    try {
+      const phone = await answeringPhone(harness);
+      const token = await accessToken(harness);
+      const call = await modernToolCall(harness, token, {
+        name: 'invoke_capability',
+        arguments: { slug: 'android.maps.search', params: { query: 'City Hall' }, confirmed: true },
+        id: 118,
+      });
+      assert.equal(call.status, 200);
+      assert.equal(JSON.parse(toolResult(await call.text())).success, true);
+      const frame = JSON.parse(phone.frames[0]);
+      assert.equal(frame.type, 'mcp:capabilities-invoke');
+      assert.deepEqual(frame.payload, { slug: 'android.maps.search', params: { query: 'City Hall' } });
+      phone.socket.close();
+    } finally {
+      await harness.close();
+    }
+  });
 });
 
 function toolResult(body: string): string {

@@ -51,8 +51,23 @@ class AgentNotifier(
         badge.clearActing()
     }
 
+    fun showStopped(explanation: String) {
+        val manager = service.getSystemService(NotificationManager::class.java)
+        manager.notify(
+            STOPPED_ID,
+            Notification.Builder(service, CHANNEL)
+                .setSmallIcon(R.drawable.ic_agent)
+                .setContentTitle("Agent stopped")
+                .setContentText(explanation)
+                .setStyle(Notification.BigTextStyle().bigText(explanation))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
     companion object {
         const val CHANNEL = "fsb-agent"
         const val ID = 7225
+        private const val STOPPED_ID = 7226
     }
 }

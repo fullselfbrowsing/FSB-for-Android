@@ -7,6 +7,8 @@ class ConfirmationGate(
         private set
     var pendingPackage: String? = null
         private set
+    var pendingDetails: String? = null
+        private set
     private var pendingRef: String? = null
     private var approvedTool: String? = null
     private var approvedPackage: String? = null
@@ -28,10 +30,11 @@ class ConfirmationGate(
         return false
     }
 
-    fun open(tool: String, packageName: String? = null, ref: String? = null) {
+    fun open(tool: String, packageName: String? = null, ref: String? = null, details: String? = null) {
         pendingTool = tool
         pendingPackage = packageName
         pendingRef = ref
+        pendingDetails = details
         approvedTool = null
         approvedPackage = null
         approvedRef = null
@@ -60,9 +63,9 @@ class ConfirmationGate(
         val approved = approvedTool ?: return false
         if (approved != tool) return false
         val expectedPackage = approvedPackage
-        if (expectedPackage != null && packageName != null && expectedPackage != packageName) return false
+        if (expectedPackage != null && expectedPackage != packageName) return false
         val expectedRef = approvedRef
-        if (expectedRef != null && ref != null && expectedRef != ref) return false
+        if (expectedRef != null && expectedRef != ref) return false
         return true
     }
 
@@ -88,6 +91,7 @@ class ConfirmationGate(
         pendingTool = null
         pendingPackage = null
         pendingRef = null
+        pendingDetails = null
     }
 
     companion object {
