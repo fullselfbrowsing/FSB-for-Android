@@ -25,6 +25,7 @@ class BridgeClient(
     val supervisor: SafetySupervisor,
     private val sockets: DeviceSocket = OkHttpDeviceSocket(),
 ) {
+    private val taskHandles = LinkedHashMap<String, String>()
     var supervisorSawActionBeforeResult: Boolean = false
         private set
     var snapshotProvider: (() -> HandleResult)? = null
@@ -83,13 +84,7 @@ class BridgeClient(
         screenGuard()?.let { return HandleResult(false, it) }
         phoneToolHandler?.invoke(raw)?.let { return it }
         if (sessionPurpose == PairingPayload.RELAY && (type == "mcp:start-task" || tool == "stop_task" || tool == "get_task_status")) {
-            val handle = EnvelopeCodec.field(raw, "handle") ?: "task"
-            if (type == "mcp:start-task") taskHandles.add(handle)
-            return HandleResult(
-                success = true,
-                errorCode = null,
-                payload = mapOf("handle" to handle, "status" to "needs_provider"),
-            )
+            return remoteTask(type, tool, EnvelopeCodec.field(raw, "handle"))
         }
         if (tool == "get_task_status" || tool in SafetySupervisor.ABSENT_TOOLS) {
             return HandleResult(success = false, errorCode = "TOOL_ABSENT")
@@ -143,6 +138,19 @@ class BridgeClient(
         return HandleResult(success = false, errorCode = "not-ready")
     }
 
+    @Synchronized
+    private fun remoteTask(type: String, tool: String?, handle: String?): HandleResult {
+        if (handle.isNullOrBlank() || handle.length > 100) return HandleResult(false, "handle_required")
+        if (type == "mcp:start-task" && handle !in taskHandles) {
+            if (taskHandles.size >= 64) taskHandles.remove(taskHandles.keys.first())
+            taskHandles[handle] = "needs_provider"
+        }
+        val current = taskHandles[handle] ?: return HandleResult(false, "handle_not_found")
+        val status = if (tool == "stop_task") "stopped" else current
+        taskHandles[handle] = status
+        return HandleResult(true, null, mapOf("handle" to handle, "status" to status))
+    }
+
     private fun guardRead(raw: String, type: String): HandleResult? {
         val context = contextProvider(raw)
         val decision = supervisor.decide(
@@ -186,6 +194,7 @@ class BridgeClient(
     private fun connect(url: String, origin: String?, firstFrame: String, pairingPurpose: String? = null): WebSocket {
         stopPing()
         connectionGeneration += 1
+        taskHandles.clear()
         val previous = socket
         val opened = sockets.open(url, origin, firstFrame, object : SocketEvents {
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -270,6 +279,7 @@ class BridgeClient(
         terminated = true
         dropped = true
         stopPing()
+        taskHandles.clear()
         socket?.let {
             socket = null
             it.cancel()
@@ -279,7 +289,6 @@ class BridgeClient(
 
     companion object {
         const val PING_MS = 25_000L
-        private val taskHandles = mutableSetOf<String>()
         private val ROUTED = setOf(
             "mcp:read-page",
             "mcp:get-dom",

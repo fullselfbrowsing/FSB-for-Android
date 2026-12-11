@@ -141,6 +141,10 @@ class BridgeClientTest {
         assertEquals("needs_provider", status.payload["status"])
         val stopped = relay.handle("""{"id":"r3","type":"mcp:execute-action","payload":{"tool":"stop_task","handle":"task-1"}}""")
         assertNotEquals("TOOL_ABSENT", stopped.errorCode)
+        assertEquals("stopped", stopped.payload["status"])
+        assertEquals("handle_not_found", relay.handle(
+            """{"id":"r4","type":"mcp:execute-action","payload":{"tool":"stop_task","handle":"missing"}}""",
+        ).errorCode)
         assertFalse(gestured)
         for (type in listOf("mcp:read-page", "mcp:get-dom", "mcp:get-tabs", "mcp:capture-screenshot")) {
             val result = client.handle("""{"id":"r","type":"$type","payload":{}}""")
