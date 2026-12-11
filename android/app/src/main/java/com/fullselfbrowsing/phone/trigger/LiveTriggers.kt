@@ -4,6 +4,7 @@ import com.fullselfbrowsing.phone.bridge.HandleResult
 import com.fullselfbrowsing.phone.project.RefTable
 import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.project.WindowFilter
+import com.fullselfbrowsing.phone.safety.MaskNode
 import com.fullselfbrowsing.phone.safety.PasswordMask
 import com.fullselfbrowsing.phone.safety.TypedSecrets
 import org.json.JSONObject
@@ -45,7 +46,7 @@ internal class LiveTriggers(
         if (extract !in setOf("text", "number", "attribute") ||
             extract == "attribute" && attribute !in setOf("text", "content_description", "checked", "selected", "enabled")
         ) return failure("invalid_extraction")
-        val baseline = extract(target, extract, attribute) ?: return failure("locator_unavailable")
+        val baseline = extract(target, extract, attribute, otpWindows(candidates)) ?: return failure("locator_unavailable")
         val timeout = input.optLong("timeout_ms", DEFAULT_TIMEOUT)
         if (timeout !in 1..MAX_TIMEOUT) return failure("invalid_timeout")
         while (watches.size >= HISTORY_LIMIT) {
@@ -64,20 +65,23 @@ internal class LiveTriggers(
         val active = watches.values.filter { it.active && it.pkg == pkg }
         if (active.isEmpty()) return
         val candidates = nodesFor(pkg, nodes)
+        val otpWindows = otpWindows(candidates)
         for (watch in active) {
             val node = candidates.singleOrNull {
                 if (watch.locator.unique) it.uniqueId == watch.locator.value
                 else it.resourceId == watch.locator.value
             } ?: continue
-            val value = extract(node, watch.extract, watch.attribute) ?: continue
+            val value = extract(node, watch.extract, watch.attribute, otpWindows) ?: continue
             val satisfied = watch.condition.evaluate(watch.baseline, value) ?: continue
             if (satisfied && !watch.satisfied) {
                 watch.fires++
                 watch.lastFired = now()
                 if (!watch.rearm) watch.status = "fired"
                 watch.baseline = value
+                watch.satisfied = watch.condition.evaluate(value, value) == true
+            } else {
+                watch.satisfied = satisfied
             }
-            watch.satisfied = satisfied
         }
     }
 
@@ -133,8 +137,20 @@ internal class LiveTriggers(
         nodes.forEach(::walk)
     }
 
-    private fun extract(node: UiNode, mode: String, attribute: String): String? {
-        val masked = PasswordMask.maskNode(node, secrets, otpContext = true)
+    private fun otpWindows(nodes: List<UiNode>): Set<Int> = nodes.asSequence()
+        .filter { node ->
+            val id = node.resourceId.substringAfterLast('/').replace('_', ' ')
+            PasswordMask.matchesOtp(MaskNode(node.text, node.hint, node.contentDescription)) ||
+                PasswordMask.matchesOtp(MaskNode(id))
+        }
+        .map { it.windowId }.toSet()
+
+    private fun extract(node: UiNode, mode: String, attribute: String, otpWindows: Set<Int>): String? {
+        val sensitiveInput = node.editable || node.className.endsWith("EditText") || node.windowId in otpWindows
+        if (sensitiveInput && (PasswordMask.looksLikeCode(node.text) || PasswordMask.looksLikeCode(node.contentDescription))) {
+            return null
+        }
+        val masked = PasswordMask.maskNode(node, secrets, otpContext = sensitiveInput)
         if (masked.text != node.text || masked.hint != node.hint ||
             masked.contentDescription != node.contentDescription || masked.password
         ) return null

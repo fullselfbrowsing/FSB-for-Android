@@ -24,10 +24,10 @@ internal class PackageMemory(
     }
 
     @Synchronized
-    fun finish(pkg: String, status: String) {
+    fun finish(pkg: String?, status: String) {
         if (status !in statuses) return
         val packages = visited.ifEmpty {
-            if (packagePattern.matches(pkg)) linkedMapOf(pkg to linkedSetOf()) else linkedMapOf()
+            if (pkg != null && packagePattern.matches(pkg)) linkedMapOf(pkg to linkedSetOf()) else linkedMapOf()
         }
         val time = now()
         val additions = packages.map { (name, actions) ->

@@ -102,7 +102,7 @@ export function registerPhoneTools(server: McpServer, bridge: WebSocketBridge, q
           return { success: false, errorCode: 'phone_request_interrupted' };
         }
       };
-      const result = tool.readOnly ? await invoke() : await queue.enqueue(tool.name, invoke);
+      const result = tool.readOnly ? await invoke() : await queue.enqueueMutation(invoke);
       return {
         content: [{ type: 'text', text: JSON.stringify(result) }],
         isError: result.success === false,

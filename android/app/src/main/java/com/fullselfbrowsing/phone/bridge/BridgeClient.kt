@@ -25,11 +25,12 @@ class BridgeClient(
     val supervisor: SafetySupervisor,
     private val sockets: DeviceSocket = OkHttpDeviceSocket(),
 ) {
+    private val incomingFrames = Any()
     private val taskHandles = LinkedHashMap<String, String>()
     var supervisorSawActionBeforeResult: Boolean = false
         private set
     var snapshotProvider: (() -> HandleResult)? = null
-    var actionHandler: ((String) -> HandleResult)? = null
+    var actionHandler: ((String, Long) -> HandleResult)? = null
     var perceptionHandler: ((String) -> HandleResult)? = null
     var phoneToolHandler: ((String) -> HandleResult?)? = null
     var privateSurfaceVisible: () -> Boolean = { false }
@@ -48,6 +49,7 @@ class BridgeClient(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var terminated = false
     private var backoffIndex = 0
+    private var reconnectTask: ScheduledFuture<*>? = null
     private var pingTask: ScheduledFuture<*>? = null
     val backoffMs = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
     private val scheduler by lazy {
@@ -73,7 +75,7 @@ class BridgeClient(
         return AuthResult(true)
     }
 
-    fun handle(raw: String): HandleResult {
+    fun handle(raw: String, generation: Long = connectionGeneration): HandleResult {
         val type = EnvelopeCodec.field(raw, "type") ?: ""
         val tool = EnvelopeCodec.field(raw, "tool")
         if (type == "mcp:ping") {
@@ -82,13 +84,13 @@ class BridgeClient(
         if (privateSurfaceVisible()) return HandleResult(false, "confirmation_pending")
         if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
         screenGuard()?.let { return HandleResult(false, it) }
-        phoneToolHandler?.invoke(raw)?.let { return it }
+        withSession(generation) { phoneToolHandler?.invoke(raw) }?.let { return it }
         if (sessionPurpose == PairingPayload.RELAY && (type == "mcp:start-task" || tool == "stop_task" || tool == "get_task_status")) {
-            return remoteTask(type, tool, EnvelopeCodec.field(raw, "handle"))
+            return withSession(generation) { remoteTask(type, tool, EnvelopeCodec.field(raw, "handle")) }
+                ?: HandleResult(false, "device_disconnected")
         }
-        if (tool == "get_task_status" || tool in SafetySupervisor.ABSENT_TOOLS) {
-            return HandleResult(success = false, errorCode = "TOOL_ABSENT")
-        }
+        if (tool in SafetySupervisor.ABSENT_TOOLS) return HandleResult(false, "TOOL_ABSENT")
+        if (type == "mcp:execute-action") return handleAction(raw, tool, generation)
         if (type == "mcp:get-page-snapshot" || type == "mcp:read-page" || type == "mcp:get-dom" || type == "mcp:capture-screenshot") {
             val guarded = guardRead(raw, type)
             if (guarded != null) return guarded
@@ -97,45 +99,50 @@ class BridgeClient(
             }
             return perceptionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
         }
-        if (type == "mcp:execute-action") {
-            supervisorSawActionBeforeResult = true
-            val wasPending = supervisor.gate.refresh()
-            val context = contextProvider(raw)
-            val decision = supervisor.decide(
-                PhoneAction(
-                    tool = tool ?: "",
-                    frameType = type,
-                    packageName = context.packageName,
-                    nodeLabel = context.nodeLabel,
-                    node = context.node,
-                    params = mapOf(
-                        "confirmed" to EnvelopeCodec.field(raw, "confirmed"),
-                        "text" to EnvelopeCodec.field(raw, "text"),
-                        "locked" to context.locked,
-                        "pairingLost" to context.pairingLost,
-                    ),
-                ),
-            )
-            if (!decision.success) {
-                if (decision.code == "confirmation_pending" && !wasPending) {
-                    onConfirmation?.invoke(raw)
-                    return HandleResult(success = false, errorCode = decision.code, hold = true)
-                }
-                if (decision.code != "confirmation_pending") onRefusal?.invoke(decision.code)
-                return HandleResult(success = false, errorCode = decision.code)
-            }
-            lastActionId = EnvelopeCodec.field(raw, "id")
-            val result = actionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
-            if (result.errorCode == "confirmation_pending" && !wasPending && supervisor.gate.isPending) {
-                onConfirmation?.invoke(raw)
-                return HandleResult(false, result.errorCode, hold = true)
-            }
-            return result
-        }
         if (type == "mcp:task-status" || type in ROUTED) {
             return perceptionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
         }
         return HandleResult(success = false, errorCode = "not-ready")
+    }
+
+    private fun handleAction(raw: String, tool: String?, generation: Long): HandleResult {
+        val disconnected = HandleResult(false, "device_disconnected")
+        val context = contextProvider(raw)
+        val permission = withSession(generation) {
+            supervisorSawActionBeforeResult = true
+            val wasPending = supervisor.gate.refresh()
+            val decision = supervisor.decide(PhoneAction(
+                tool = tool.orEmpty(),
+                frameType = "mcp:execute-action",
+                packageName = context.packageName,
+                nodeLabel = context.nodeLabel,
+                node = context.node,
+                params = mapOf(
+                    "confirmed" to EnvelopeCodec.field(raw, "confirmed"),
+                    "text" to EnvelopeCodec.field(raw, "text"),
+                    "locked" to context.locked,
+                    "pairingLost" to context.pairingLost,
+                ),
+            ))
+            if (decision.success) {
+                lastActionId = EnvelopeCodec.field(raw, "id")
+                HandleResult(true, null)
+            } else if (decision.code == "confirmation_pending" && !wasPending) {
+                onConfirmation?.invoke(raw)
+                HandleResult(false, decision.code, hold = true)
+            } else {
+                if (decision.code != "confirmation_pending") onRefusal?.invoke(decision.code)
+                HandleResult(false, decision.code)
+            }
+        } ?: return disconnected
+        if (!permission.success) return permission
+        val result = actionHandler?.invoke(raw, generation) ?: return HandleResult(false, "not-ready")
+        return withSession(generation) {
+            if (result.errorCode == "confirmation_pending" && supervisor.gate.isPending) {
+                onConfirmation?.invoke(raw)
+                HandleResult(false, result.errorCode, hold = true)
+            } else result
+        } ?: disconnected
     }
 
     @Synchronized
@@ -193,19 +200,21 @@ class BridgeClient(
     @Synchronized
     private fun connect(url: String, origin: String?, firstFrame: String, pairingPurpose: String? = null): WebSocket {
         stopPing()
+        reconnectTask?.cancel(false)
+        if (socket != null && !dropped) endSession()
         connectionGeneration += 1
+        val generation = connectionGeneration
         taskHandles.clear()
         val previous = socket
         val opened = sockets.open(url, origin, firstFrame, object : SocketEvents {
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (webSocket === socket && !terminated) accept(webSocket, text, url, pairingPurpose)
+                if (webSocket === socket && !terminated) accept(webSocket, text, url, pairingPurpose, generation)
             }
 
             override fun onClosed(webSocket: WebSocket) {
                 synchronized(this@BridgeClient) {
                     if (webSocket !== socket || terminated || dropped) return
-                    dropped = true
-                    onDisconnected()
+                    endSession()
                     scheduleReconnect()
                 }
             }
@@ -218,20 +227,28 @@ class BridgeClient(
         return opened
     }
 
-    private fun accept(webSocket: WebSocket, text: String, dial: String, pairingPurpose: String?) {
+    private fun accept(webSocket: WebSocket, text: String, dial: String, pairingPurpose: String?, generation: Long) {
         val type = EnvelopeCodec.field(text, "type") ?: return
         if (type == "device:paired") {
             if (pairingPurpose == null) return
             val deviceId = EnvelopeCodec.field(text, "deviceId") ?: return
             val secret = EnvelopeCodec.field(text, "secret") ?: return
             val expires = EnvelopeCodec.field(text, "expiresAt")?.toLongOrNull() ?: return
-            store.write(secret, deviceId, expires, dial, pairingPurpose)
-            sessionPurpose = pairingPurpose
-            openAuth(deviceId, secret)
+            withSession(generation) {
+                store.write(secret, deviceId, expires, dial, pairingPurpose)
+                sessionPurpose = pairingPurpose
+                openAuth(deviceId, secret)
+            }
             return
         }
         if (pairingPurpose != null || type == "mcp:pong") return
-        val result = handle(text)
+        val result = serializeRequest {
+            if (webSocket !== socket || terminated || dropped) return@serializeRequest null
+            when (type) {
+                "mcp:execute-action", "mcp:capture-screenshot" -> handle(text, generation)
+                else -> withSession(generation) { handle(text, generation) }
+            }
+        } ?: return
         if (result.hold || webSocket !== socket || dropped || (supervisor.selfDisabled && result.success)) return
         val id = EnvelopeCodec.field(text, "id") ?: return
         webSocket.send(resultJson(id, result))
@@ -248,7 +265,7 @@ class BridgeClient(
             try {
                 webSocket.send(frame)
             } catch (_: Exception) {
-                dropped = true
+                webSocket.cancel()
             }
         }, PING_MS, PING_MS, TimeUnit.MILLISECONDS)
     }
@@ -264,9 +281,10 @@ class BridgeClient(
         val delay = backoffMs[backoffIndex.coerceAtMost(backoffMs.lastIndex)]
         backoffIndex = (backoffIndex + 1).coerceAtMost(backoffMs.lastIndex)
         reconnectPlan()
-        scheduler.schedule({
+        val generation = connectionGeneration
+        reconnectTask = scheduler.schedule({
             synchronized(this) {
-                if (terminated || !reconnectAuth().ok) return@schedule
+                if (generation != connectionGeneration || terminated || !reconnectAuth().ok) return@schedule
                 val deviceId = store.readDeviceId() ?: return@schedule
                 val secret = store.readSecret() ?: return@schedule
                 openAuth(deviceId, secret)
@@ -274,10 +292,26 @@ class BridgeClient(
         }, delay, TimeUnit.MILLISECONDS)
     }
 
+    internal fun <T> serializeRequest(block: () -> T): T = synchronized(incomingFrames, block)
+
+    @Synchronized
+    internal fun <T> withSession(generation: Long, block: () -> T): T? {
+        if (terminated || dropped || generation != connectionGeneration) return null
+        return block()
+    }
+
+    private fun endSession() {
+        dropped = true
+        onDisconnected()
+    }
+
     @Synchronized
     fun shutDown() {
+        if (terminated) return
         terminated = true
+        if (socket != null && !dropped) endSession()
         dropped = true
+        reconnectTask?.cancel(false)
         stopPing()
         taskHandles.clear()
         socket?.let {

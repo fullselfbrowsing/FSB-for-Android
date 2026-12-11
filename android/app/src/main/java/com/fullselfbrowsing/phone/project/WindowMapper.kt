@@ -12,11 +12,13 @@ object WindowMapper {
     }
 
     fun map(windows: List<AccessibilityWindowInfo>): List<UiNode> {
+        val budget = CaptureBudget()
         val mapped = ArrayList<UiNode>()
         for (window in windows) {
             val root = window.root ?: continue
             try {
-                mapped.add(copy(root, window))
+                if (!budget.includeRoot(root.packageName?.toString().orEmpty(), window.type)) continue
+                mapped.add(copy(root, window, budget, 0))
             } finally {
                 root.recycle()
             }
@@ -42,6 +44,7 @@ object WindowMapper {
             checked = node.isChecked,
             focused = node.isFocused,
             password = node.isPassword,
+            editable = node.isEditable,
             scrollable = node.isScrollable,
             selected = node.isSelected,
             visible = node.isVisibleToUser,
@@ -50,12 +53,29 @@ object WindowMapper {
         )
     }
 
-    private fun copy(node: AccessibilityNodeInfo, window: AccessibilityWindowInfo): UiNode {
+    internal class CaptureLimit : RuntimeException()
+    internal class CaptureBudget {
+        private var remaining = MAX_SCREEN_NODES
+
+        fun includeRoot(pkg: String, windowType: Int): Boolean {
+            if (!WindowFilter.keep(pkg, windowType)) return false
+            visit(0)
+            return true
+        }
+
+        fun visit(depth: Int) {
+            if (remaining == 0 || depth > 128) throw CaptureLimit()
+            remaining--
+        }
+    }
+
+    private fun copy(node: AccessibilityNodeInfo, window: AccessibilityWindowInfo, budget: CaptureBudget, depth: Int): UiNode {
         val children = ArrayList<UiNode>()
         for (index in 0 until node.childCount) {
+            budget.visit(depth + 1)
             val child = node.getChild(index) ?: continue
             try {
-                children.add(copy(child, window))
+                children.add(copy(child, window, budget, depth + 1))
             } finally {
                 child.recycle()
             }

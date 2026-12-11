@@ -32,6 +32,17 @@ class ReplayJournalTest {
         assertEquals(2, reloaded.logs(id, 10)?.size)
     }
 
+    @Test fun privateOperationsAreRecordedAsManualBarriersBeforeSubsequentTaps() {
+        val journal = ReplayJournal(File(tmp.root, "sessions"), seal)
+        for (tool in listOf("fill_credential", "use_payment_method", "invoke_capability")) {
+            journal.record("com.example.notes", tool, null, Effect.Unsure, null)
+        }
+        journal.record("com.example.notes", "click", "android:id/title", Effect.Ordinary, null)
+        journal.finish("completed")
+        val session = journal.signed(journal.list(1).single()["sessionId"] as String)!!
+        assertEquals(listOf(false, false, false, true), session.steps.map { it.automatic })
+    }
+
     @Test fun rejectsModifiedManifestAndUntrustedSigner() {
         val file = File(tmp.root, "sessions")
         val journal = ReplayJournal(file, seal)

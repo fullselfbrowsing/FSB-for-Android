@@ -14,13 +14,13 @@ class AdaptedToolsTest {
     @Test
     fun coordinateFramesUseHubFieldsAndDropModifiers() {
         val harness = harness()
-        harness.executor.execute(frame("cdpClickAt", """{"x":12,"y":18}"""))
+        harness.executor.execute(frame("cdpClickAt", """{"x":12.75,"y":18}"""))
         assertEquals(1, harness.sink.strokes)
         assertEquals(12, harness.sink.lastX)
-        val drag = harness.executor.execute(frame("cdpDrag", """{"startX":1,"startY":2,"endX":3,"endY":4}"""))
+        val drag = harness.executor.execute(frame("cdpDrag", """{"startX":1.9,"startY":2,"endX":3,"endY":4}"""))
         assertTrue(drag.success)
         assertEquals(1, harness.sink.lastStartX)
-        harness.executor.execute(frame("cdpScrollAt", """{"x":1,"y":2,"deltaX":3,"deltaY":-4}"""))
+        harness.executor.execute(frame("cdpScrollAt", """{"x":1,"y":2,"deltaX":3,"deltaY":-4.8}"""))
         assertEquals(-4, harness.sink.lastDeltaY)
         val doubled = harness.executor.execute(frame("cdpDoubleClickAt", """{"x":5,"y":6,"ctrl":false,"shift":false,"alt":false}"""))
         assertTrue(doubled.success)

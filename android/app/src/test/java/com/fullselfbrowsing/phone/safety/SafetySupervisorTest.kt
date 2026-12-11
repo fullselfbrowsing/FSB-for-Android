@@ -6,6 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SafetySupervisorTest {
+    @Test fun dismissedSheetCannotApproveTheNextRequest() {
+        val gate = ConfirmationGate()
+        gate.open("click")
+        val previous = checkNotNull(gate.promptId)
+        gate.resolve(false)
+        gate.open("click")
+        val current = checkNotNull(gate.promptId)
+        gate.resolvePrompt(previous, true)
+        assertTrue(gate.isPending)
+        assertFalse(gate.consumeApproval("click"))
+        gate.resolvePrompt(current, true)
+        assertTrue(gate.consumeApproval("click"))
+    }
+
     @Test
     fun openGateFreezesMutationsAndIgnoresConfirmed() {
         val supervisor = SafetySupervisor()

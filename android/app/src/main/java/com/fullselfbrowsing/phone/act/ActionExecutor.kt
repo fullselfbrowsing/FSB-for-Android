@@ -38,7 +38,11 @@ class ActionExecutor(
     private var watch = StuckWatch()
     private var lastTool = ""
 
-    fun execute(raw: String): ActionResult {
+    fun execute(
+        raw: String,
+        onDispatched: (ActionResult) -> Unit = {},
+        whileConnected: (() -> ActionResult) -> ActionResult? = { it() },
+    ): ActionResult {
         val tool = EnvelopeCodec.field(raw, "tool") ?: ""
         val ref = EnvelopeCodec.field(raw, "ref")
         if (needsRef(tool) && refs.resolve(ref ?: "") == "refStale") {
@@ -46,30 +50,34 @@ class ActionExecutor(
             return ActionResult(success = false, errorCode = "refStale", tool = tool)
         }
         val looked = when (tool) {
-            "cdpClickAt", "cdpDoubleClickAt", "cdpClickAndHold", "cdpScrollAt" -> nodeAt(number(raw, "x"), number(raw, "y"))
+            "cdpClickAt", "cdpDoubleClickAt", "cdpClickAndHold", "cdpScrollAt" -> nodeAt(coordinateValue(raw, "x"), coordinateValue(raw, "y"))
             "pressEnter", "cdpInsertText" -> if (ref.isNullOrBlank()) focusedNode() else nodeLookup(ref)
             else -> nodeLookup(ref)
         }
         val env = environment()
         val packageName = packageLookup(ref) ?: env.packageName
-        val decision = supervisor.decide(
-            PhoneAction(
-                tool = tool,
-                frameType = "mcp:execute-action",
-                packageName = packageName,
-                nodeLabel = looked?.text?.ifBlank { looked.contentDescription },
-                node = looked,
-                ref = ref,
-                params = mapOf(
-                    "text" to (EnvelopeCodec.field(raw, "text") ?: ""),
-                    "locked" to env.locked,
-                    "pairingLost" to env.pairingLost,
+        val disconnected = ActionResult(false, "device_disconnected", tool)
+        val permission = whileConnected {
+            val decision = supervisor.decide(
+                PhoneAction(
+                    tool = tool,
+                    frameType = "mcp:execute-action",
+                    packageName = packageName,
+                    nodeLabel = looked?.text?.ifBlank { looked.contentDescription },
+                    node = looked,
+                    ref = ref,
+                    params = mapOf(
+                        "text" to (EnvelopeCodec.field(raw, "text") ?: ""),
+                        "locked" to env.locked,
+                        "pairingLost" to env.pairingLost,
+                    ),
                 ),
-            ),
-        )
-        if (!decision.success) {
+            )
+            ActionResult(decision.success, if (decision.success) null else decision.code, tool)
+        } ?: disconnected
+        if (!permission.success) {
             badge.clearActing()
-            return ActionResult(success = false, errorCode = decision.code, tool = tool)
+            return permission
         }
         val watchKey = tool + "|" + (EnvelopeCodec.field(raw, "url") ?: "")
         if (watchKey != lastTool) {
@@ -83,8 +91,14 @@ class ActionExecutor(
         }
         badge.setActing()
         val before = tree()
-        sink.arm(ref, number(raw, "x"), number(raw, "y"))
-        val dispatched = dispatch(tool, raw)
+        val dispatched = whileConnected {
+            sink.arm(ref, coordinateValue(raw, "x"), coordinateValue(raw, "y"))
+            dispatch(tool, raw).also(onDispatched)
+        }
+        if (dispatched == null) {
+            badge.clearActing()
+            return disconnected
+        }
         val after = SettledWait(tree, clock).await(before)
         badge.clearActing()
         val report = Verifier.diff(before, after)
@@ -130,16 +144,16 @@ class ActionExecutor(
             "back" -> acted(tool, status = "sent") { sink.globalBack() }
             "go_back" -> acted(tool, status = "navigated") { sink.globalBack() }
             "cdpClickAt" -> coordinate(tool, raw, keyModifiers = true) {
-                sink.stroke(number(raw, "x"), number(raw, "y"), 50)
+                sink.stroke(coordinateValue(raw, "x"), coordinateValue(raw, "y"), 50)
             }
             "cdpDoubleClickAt" -> coordinate(tool, raw, keyModifiers = false) {
-                sink.stroke(number(raw, "x"), number(raw, "y"), 40)
+                sink.stroke(coordinateValue(raw, "x"), coordinateValue(raw, "y"), 40)
             }
             "cdpDrag" -> coordinate(tool, raw, keyModifiers = true) {
-                sink.drag(number(raw, "startX"), number(raw, "startY"), number(raw, "endX"), number(raw, "endY"))
+                sink.drag(coordinateValue(raw, "startX"), coordinateValue(raw, "startY"), coordinateValue(raw, "endX"), coordinateValue(raw, "endY"))
             }
             "cdpScrollAt" -> {
-                sink.scrollAt(number(raw, "x"), number(raw, "y"), number(raw, "deltaX"), number(raw, "deltaY"))
+                sink.scrollAt(coordinateValue(raw, "x"), coordinateValue(raw, "y"), coordinateValue(raw, "deltaX"), coordinateValue(raw, "deltaY"))
                 ok(tool)
             }
             "cdpDragVariableSpeed" -> {
@@ -149,10 +163,10 @@ class ActionExecutor(
                     return ActionResult(success = false, errorCode = "stroke_cap", tool = tool)
                 }
                 sink.armDrag(
-                    number(raw, "startX"),
-                    number(raw, "startY"),
-                    number(raw, "endX"),
-                    number(raw, "endY"),
+                    coordinateValue(raw, "startX"),
+                    coordinateValue(raw, "startY"),
+                    coordinateValue(raw, "endX"),
+                    coordinateValue(raw, "endY"),
                     steps,
                 )
                 sink.continueStroke(steps)
@@ -259,6 +273,11 @@ class ActionExecutor(
     private fun flag(raw: String, name: String): Boolean {
         return Regex(""""$name"\s*:\s*true""").containsMatchIn(raw)
     }
+
+    private fun coordinateValue(raw: String, name: String): Int =
+        EnvelopeCodec.field(raw, name)?.toDoubleOrNull()?.takeIf {
+            it in Int.MIN_VALUE.toDouble()..Int.MAX_VALUE.toDouble()
+        }?.toInt() ?: 0
 
     private fun number(raw: String, name: String): Int {
         return EnvelopeCodec.field(raw, name)?.toIntOrNull() ?: 0

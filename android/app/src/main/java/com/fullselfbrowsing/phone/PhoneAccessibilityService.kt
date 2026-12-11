@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.session.MediaSession
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
@@ -35,6 +38,7 @@ import com.fullselfbrowsing.phone.indicator.VolumeChord
 import com.fullselfbrowsing.phone.project.Fixture
 import com.fullselfbrowsing.phone.project.LiveTree
 import com.fullselfbrowsing.phone.project.Projector
+import com.fullselfbrowsing.phone.project.ReplayClick
 import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.project.WindowMapper
 import com.fullselfbrowsing.phone.record.PackageGuides
@@ -92,6 +96,10 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
     private val memory by lazy { PackageMemory(File(filesDir, "package-memory.tsv")) }
     private val triggers = LiveTriggers(refs, secrets)
+    private val changedPackages = PendingContentChanges()
+    private val observationThread = HandlerThread("fsb-screen-observation")
+    private lateinit var observationHandler: Handler
+
     private val catalog = AppCatalog(emptyList())
     private val capabilities by lazy {
         CapabilityController(
@@ -110,7 +118,9 @@ class PhoneAccessibilityService : AccessibilityService() {
             showGate = ::showGate,
         )
     }
-    private var pendingRaw: String? = null
+    private data class PendingAction(val raw: String, val generation: Long)
+    @Volatile private var pendingAction: PendingAction? = null
+    @Volatile private var approvedAction: PendingAction? = null
     @Volatile private var gateVisible = false
     private lateinit var notifier: AgentNotifier
     private var mediaSession: MediaSession? = null
@@ -119,24 +129,29 @@ class PhoneAccessibilityService : AccessibilityService() {
         BridgeClient(TokenStore(filesDir), supervisor).also { client ->
             client.snapshotProvider = { projectSnapshot() }
             client.contextProvider = { raw -> actionContext(raw) }
-            client.actionHandler = { raw -> dispatchAction(raw) }
+            client.actionHandler = ::dispatchAction
             client.perceptionHandler = { raw -> dispatchPerception(raw) }
             client.phoneToolHandler = { raw ->
                 vault.handle(raw) ?: capabilities.handle(raw) ?: recording.handle(raw) ?: dispatchObservation(raw)
             }
             client.privateSurfaceVisible = {
-                deviceUiVisible() || capabilities.busy || recording.busy
+                deviceUiVisible() || capabilities.busy || recording.busy || approvedAction != null
             }
             client.screenGuard = { screenRefusal(readWindows()) }
             client.onDisconnected = {
+                approvedAction = null
+                supervisor.gate.clearApproval()
+                if (pendingAction != null) supervisor.gate.resolve(false)
                 vault.disconnect()
                 capabilities.disconnect()
                 recording.cancel()
                 recorder.close("partial_task")
+                memory.finish(null, "partial")
+                changedPackages.clear()
                 triggers.clear()
             }
             client.onConfirmation = { raw ->
-                if (pendingRaw == null) pendingRaw = raw
+                if (pendingAction == null) pendingAction = PendingAction(raw, client.connectionGeneration)
                 showGate()
             }
             client.onRefusal = { code ->
@@ -189,6 +204,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         active = this
+        if (!observationThread.isAlive) observationThread.start()
+        observationHandler = Handler(observationThread.looper)
         if (Build.VERSION.SDK_INT >= 33) {
             val info = serviceInfo
             if (info != null) {
@@ -221,16 +238,24 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (vault.resolvePayment(approved)) return@resolved
             if (capabilities.resolveApproval(approved)) return@resolved
             if (recording.resolve(approved)) return@resolved
-            val raw = pendingRaw
-            pendingRaw = null
-            val id = raw?.let { EnvelopeCodec.field(it, "id") }
-            if (id != null) {
-                val result = if (approved && raw != null) {
-                    dispatchAction(raw)
-                } else {
-                    HandleResult(success = false, errorCode = "confirmation_pending")
+            val pending = pendingAction ?: return@resolved
+            pendingAction = null
+            val id = EnvelopeCodec.field(pending.raw, "id") ?: return@resolved
+            if (!approved) {
+                bridge.sendResult(id, HandleResult(false, "confirmation_pending"), pending.generation)
+                return@resolved
+            }
+            approvedAction = pending
+            observationHandler.post {
+                bridge.serializeRequest {
+                    if (approvedAction !== pending) return@serializeRequest
+                    try {
+                        val result = dispatchAction(pending.raw, pending.generation)
+                        bridge.sendResult(id, result, pending.generation)
+                    } finally {
+                        bridge.withSession(pending.generation) { approvedAction = null }
+                    }
                 }
-                bridge.sendResult(id, result)
             }
         }
         notifier = AgentNotifier(this, badge)
@@ -306,29 +331,43 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = foregroundInfo().packageName
+            if (PairScanActivity.awaitingCameraPermission && pkg.endsWith(".permissioncontroller")) return
             if (NoGoList.refuses(pkg)) {
                 supervisor.selfDisabled = true
                 stopAgent()
-            } else if (canObserveScreen()) {
-                screenRefusal(readWindows())
+                return
             }
         }
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            if (!canObserveScreen()) return
-            val nodes = readWindows()
-            if (screenRefusal(nodes) != null) return
-            val pkg = event.packageName?.toString() ?: return
-            if (!triggers.hasActive(pkg) || supervisor.selfDisabled || pauseLatch.paused ||
-                supervisor.gate.isPending || gateVisible || vaultSurfaceProtected() ||
-                locked() || bridge.dropped || foregroundInfo().packageName != pkg
-            ) return
-            triggers.onContentChanged(pkg, nodes)
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (!::observationHandler.isInitialized || !canObserveScreen()) return
+            if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                event.packageName?.toString()?.let { changedPackages.add(it, bridge.connectionGeneration) }
+            }
+            if (!observationHandler.hasCallbacks(observeScreen)) observationHandler.postDelayed(observeScreen, 100)
+        }
+    }
+
+    private val observeScreen = Runnable {
+        val generation = bridge.connectionGeneration
+        val sources = changedPackages.drain(generation)
+        if (!canObserveScreen()) return@Runnable
+        val pkg = foregroundInfo().packageName
+        val nodes = readWindows()
+        if (!canObserveScreen() || generation != bridge.connectionGeneration || screenRefusal(nodes) != null) return@Runnable
+        if (pkg in sources && triggers.hasActive(pkg) && foregroundInfo().packageName == pkg) {
+            bridge.withSession(generation) {
+                if (canObserveScreen() && !pauseLatch.paused && !supervisor.gate.isPending) {
+                    triggers.onContentChanged(pkg, nodes)
+                }
+            }
         }
     }
 
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        if (::observationHandler.isInitialized) observationHandler.removeCallbacksAndMessages(null)
+        observationThread.quitSafely()
         bridge.shutDown()
         vault.disconnect()
         recording.cancel()
@@ -345,6 +384,9 @@ class PhoneAccessibilityService : AccessibilityService() {
         val windows = getWindows()
         return try {
             WindowMapper.map(windows ?: emptyList())
+        } catch (_: WindowMapper.CaptureLimit) {
+            supervisor.blockInjection(HookResult.Unsure)
+            emptyList()
         } finally {
             windows?.forEach { window -> window.recycle() }
         }
@@ -397,7 +439,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         )
     }
 
-    private fun dispatchAction(raw: String): HandleResult {
+    private fun dispatchAction(raw: String, generation: Long): HandleResult {
         val tool = EnvelopeCodec.field(raw, "tool")
         if (tool == "getText" || tool == "getAttribute") return perception.handle(raw).toHandle()
         val ref = EnvelopeCodec.field(raw, "ref")
@@ -410,15 +452,28 @@ class PhoneAccessibilityService : AccessibilityService() {
                 true
             }
         }
-        val result = executor.execute(raw)
-        if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
-        if (result.success) {
-            memory.observed(pkg, result.tool)
-            val launchPackage = EnvelopeCodec.field(raw, "url")?.takeIf { it.startsWith("app://") }
-                ?.removePrefix("app://")?.substringBefore('/')
-            recorder.journal?.record(pkg, result.tool, resource, EffectClassifier.classify(label, result.tool), launchPackage)
+        val result = executor.execute(raw, onDispatched = { dispatched ->
+            if (dispatched.success && !supervisor.selfDisabled) {
+                memory.observed(pkg, dispatched.tool)
+                val launchPackage = EnvelopeCodec.field(raw, "url")?.takeIf { it.startsWith("app://") }
+                    ?.removePrefix("app://")?.substringBefore('/')
+                recorder.journal?.record(pkg, dispatched.tool, resource, EffectClassifier.classify(label, dispatched.tool), launchPackage)
+            }
+        }) { operation ->
+            bridge.withSession(generation) {
+                val outcome = operation()
+                if (outcome.errorCode == "confirmation_pending" && supervisor.gate.isPending && pendingAction == null) {
+                    pendingAction = PendingAction(raw, generation)
+                }
+                outcome
+            }
         }
+        if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
         return result.toHandle()
+    }
+
+    internal fun recordManualStep(pkg: String, tool: String) {
+        recorder.journal?.record(pkg, tool, null, Effect.Unsure, null)
     }
 
     private fun recordingBlocked(): Boolean =
@@ -427,29 +482,35 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun performReplayStep(step: ReplayStep, allowed: () -> Boolean): Boolean {
         if (NoGoList.refuses(step.packageName)) return false
-        repeat(30) {
+        val generation = bridge.connectionGeneration
+        val deadline = SystemClock.elapsedRealtime() + 1_500
+        while (SystemClock.elapsedRealtime() < deadline) {
             if (!allowed()) return false
             val foreground = foregroundInfo()
             val inApp = foreground.packageName == step.packageName
             val canLaunch = step.kind == "launch" && foreground.packageName != packageName
             if (inApp || canLaunch) {
                 if (screenRefusal(readWindows()) != null || !allowed()) return false
-                return when (step.kind) {
+                when (step.kind) {
                     "tap" -> {
                         val resource = step.resourceId ?: return false
-                        liveTree.replayClick(step.packageName, foreground.windowId, resource) { node ->
+                        val click = liveTree.replayClick(step.packageName, foreground.windowId, resource) { node, tap ->
                             val label = listOf(node.text, node.hint, node.contentDescription, resource.replace('_', ' '))
                                 .joinToString(" ")
-                            !PasswordMask.matchesOtp(node) && EffectClassifier.classify(label, "click") == Effect.Ordinary &&
-                                supervisor.decide(PhoneAction(
-                                    "click", packageName = step.packageName, node = node, nodeLabel = label,
-                                    params = mapOf("locked" to locked(), "pairingLost" to bridge.dropped),
-                                )).success && allowed()
+                            bridge.withSession(generation) {
+                                allowed() && !PasswordMask.matchesOtp(node) &&
+                                    EffectClassifier.classify(label, "click") == Effect.Ordinary &&
+                                    supervisor.decide(PhoneAction(
+                                        "click", packageName = step.packageName, node = node, nodeLabel = label,
+                                        params = mapOf("locked" to locked(), "pairingLost" to bridge.dropped),
+                                    )).success && tap()
+                            } == true
                         }
+                        if (click != ReplayClick.Missing) return click == ReplayClick.Clicked
                     }
-                    "launch" -> executeReplayAction("navigate", "app://${step.packageName}")
-                    "back" -> executeReplayAction("go_back", null)
-                    else -> false
+                    "launch" -> return executeReplayAction("navigate", "app://${step.packageName}", generation, allowed)
+                    "back" -> return executeReplayAction("go_back", null, generation, allowed)
+                    else -> return false
                 }
             }
             Thread.sleep(50)
@@ -457,10 +518,13 @@ class PhoneAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun executeReplayAction(tool: String, url: String?): Boolean {
+    private fun executeReplayAction(tool: String, url: String?, generation: Long, allowed: () -> Boolean): Boolean {
         val params = JSONObject().apply { url?.let { put("url", it) } }
         val payload = JSONObject().put("tool", tool).put("params", params)
-        return executor.execute(EnvelopeCodec.encode("replay-step", "mcp:execute-action", payload.toString())).success
+        val raw = EnvelopeCodec.encode("replay-step", "mcp:execute-action", payload.toString())
+        return executor.execute(raw) { operation ->
+            bridge.withSession(generation) { if (allowed()) operation() else null }
+        }.success
     }
 
     private fun dispatchPerception(raw: String): HandleResult {
@@ -568,6 +632,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (gateVisible) return
         gateVisible = true
         val intent = Intent(this, ConfirmationActivity::class.java)
+            .putExtra(ConfirmationActivity.PROMPT_ID, supervisor.gate.promptId)
+            .putExtra(ConfirmationActivity.GENERATION, bridge.connectionGeneration)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
     }
@@ -611,7 +677,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun vaultSurfaceProtected(): Boolean = vault.busy || VaultActivity.visible
 
     private fun deviceUiVisible(): Boolean =
-        vaultSurfaceProtected() || ReplyGrantActivity.isShowing() || ConsentActivity.showing || PairScanActivity.showing
+        vaultSurfaceProtected() || ReplyGrantActivity.isShowing() || ConsentActivity.showing ||
+            PairScanActivity.showing || PairScanActivity.awaitingCameraPermission
 
     internal fun screenRefusal(nodes: List<UiNode>): String? {
         if (supervisor.selfDisabled) return "self_disabled"
@@ -630,6 +697,25 @@ class PhoneAccessibilityService : AccessibilityService() {
         var active: PhoneAccessibilityService? = null
             private set
     }
+}
+
+internal class PendingContentChanges {
+    private val packages = mutableMapOf<String, Long>()
+
+    @Synchronized
+    fun add(pkg: String, generation: Long) {
+        packages[pkg] = generation
+    }
+
+    @Synchronized
+    fun drain(generation: Long): Set<String> {
+        val sources = packages.filterValues { it == generation }.keys
+        packages.entries.removeAll { it.value <= generation }
+        return sources
+    }
+
+    @Synchronized
+    fun clear() = packages.clear()
 }
 
 private data class AppWindow(val id: Int, val pkg: String, val active: Boolean)

@@ -68,6 +68,7 @@ describe('remote long action', { concurrency: false }, () => {
       const token = await accessToken(harness);
       const tools = await toolList(harness.url, token);
       const names = tools.map((tool) => tool.name);
+      assert.equal(tools.find((tool) => tool.name === 'stop_trigger')?.annotations?.destructiveHint, true);
       for (const name of ['run_task', 'stop_task', 'get_task_status', 'click', 'get_page_snapshot', 'capture_screenshot']) {
         assert.equal(names.includes(name), true, name);
       }
@@ -103,19 +104,19 @@ describe('remote long action', { concurrency: false }, () => {
         }, { once: true });
       });
       await opened;
-      const paired = new Promise<void>((resolve, reject) => {
+      const paired = new Promise<{ deviceId: string; secret: string }>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('pair timed out')), 2000);
         phone.addEventListener('message', (event) => {
           const text = String(event.data);
           if (text.includes('mcp:')) frames.push(text);
           if (text.includes('device:paired')) {
             clearTimeout(timer);
-            resolve();
+            resolve(JSON.parse(text).payload);
           }
         });
       });
       phone.send(JSON.stringify({ id: 'pair', type: 'device:pair', payload: { token: minted.token } }));
-      await paired;
+      const binding = await paired;
       const first = await modernToolCall(harness, token, {
         name: 'run_task',
         arguments: { goal: 'open calendar' },
@@ -157,6 +158,36 @@ describe('remote long action', { concurrency: false }, () => {
       assert.match(toolText(await refused.text()), /handle_required/);
       assert.equal(frames.filter((frame) => frame.includes('mcp:execute-action')).length, 0);
 
+      const replyToStop = (accepted: boolean) => {
+        phone!.addEventListener('message', (event) => {
+          const frame = JSON.parse(String(event.data));
+          const payload = accepted
+            ? { success: true, status: 'stopped', handle }
+            : { success: false, errorCode: 'confirmation_pending' };
+          phone!.send(JSON.stringify({ id: frame.id, type: 'mcp:result', payload }));
+        }, { once: true });
+      };
+      replyToStop(false);
+      const declined = await modernToolCall(harness, token, { name: 'stop_task', arguments: { handle }, id: 27 });
+      assert.equal(JSON.parse(toolText(await declined.text())).errorCode, 'confirmation_pending');
+      const afterDecline = await modernToolCall(harness, token, { name: 'get_task_status', arguments: { handle }, id: 28 });
+      assert.equal(JSON.parse(toolText(await afterDecline.text())).status, 'needs_provider');
+
+      const closed = new Promise<void>((resolve) => phone!.addEventListener('close', () => resolve(), { once: true }));
+      phone.close();
+      await closed;
+      const offline = await modernToolCall(harness, token, { name: 'stop_task', arguments: { handle }, id: 29 });
+      assert.equal(JSON.parse(toolText(await offline.text())).errorCode, 'device_disconnected');
+
+      phone = new WebSocket(`ws://127.0.0.1:${harness.port}/device`);
+      await new Promise<void>((resolve, reject) => {
+        phone!.addEventListener('open', () => resolve(), { once: true });
+        phone!.addEventListener('error', reject, { once: true });
+      });
+      phone.send(JSON.stringify({
+        id: 'auth', type: 'device:auth', payload: { secret: binding.secret, origin: `fsb-device://${binding.deviceId}` },
+      }));
+      replyToStop(true);
       const stopped = await modernToolCall(harness, token, {
         name: 'stop_task',
         arguments: { handle },

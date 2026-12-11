@@ -29,6 +29,17 @@ class PackageMemoryTest {
         assertEquals(2, restored.stats("com.example.clock")["totalCount"])
     }
 
+    @Test fun disconnectClosesOnlyObservedPackages() {
+        val memory = PackageMemory(File(tmp.root, "memory"))
+        memory.observed("com.example.clock", "click")
+        memory.finish(null, "partial")
+        memory.finish(null, "partial")
+        memory.finish("com.example.notes", "completed")
+        assertEquals(2, memory.stats(null)["totalCount"])
+        assertEquals(1, memory.search("com.example.clock", "partial", 5).size)
+        assertTrue(memory.search("com.example.clock", "completed", 5).isEmpty())
+    }
+
     @Test fun evictsOldestAndProvidesTwelveUniqueGuides() {
         val file = File(tmp.root, "memory")
         val memory = PackageMemory(file)

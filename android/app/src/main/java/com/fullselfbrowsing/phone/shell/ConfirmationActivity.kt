@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.fullselfbrowsing.phone.PhoneAccessibilityService
 import com.fullselfbrowsing.phone.safety.ConfirmationGate
 import java.lang.ref.WeakReference
 
@@ -29,12 +30,24 @@ class ConfirmationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val id = intent.getStringExtra(PROMPT_ID)
+        val generation = intent.getLongExtra(GENERATION, -1L)
+        val service = PhoneAccessibilityService.active
+        if (id == null || service == null || ConfirmationGate.process.promptId != id ||
+            service.bridge.connectionGeneration != generation
+        ) {
+            finish()
+            return
+        }
+        fun answer(confirm: Boolean) {
+            service.bridge.withSession(generation) { ConfirmationGate.process.resolvePrompt(id, confirm) }
+            finish()
+        }
         shown = WeakReference(this)
         enableEdgeToEdge()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                ConfirmationGate.process.back()
-                finish()
+                answer(false)
             }
         })
         setContent {
@@ -44,14 +57,8 @@ class ConfirmationActivity : ComponentActivity() {
                     payment = ConfirmationGate.process.pendingTool == "use_payment_method",
                     replay = ConfirmationGate.process.pendingTool == "replay_session",
                     details = ConfirmationGate.process.pendingDetails,
-                    onConfirm = {
-                        ConfirmationGate.process.resolve(true)
-                        finish()
-                    },
-                    onDismiss = {
-                        ConfirmationGate.process.resolve(false)
-                        finish()
-                    },
+                    onConfirm = { answer(true) },
+                    onDismiss = { answer(false) },
                 )
             }
         }
@@ -63,10 +70,13 @@ class ConfirmationActivity : ComponentActivity() {
     }
 
     companion object {
-        private var shown: WeakReference<ConfirmationActivity>? = null
+        internal const val PROMPT_ID = "confirmation-prompt"
+        internal const val GENERATION = "connection-generation"
+        @Volatile private var shown: WeakReference<ConfirmationActivity>? = null
 
         fun finishIfShowing() {
-            shown?.get()?.finish()
+            val activity = shown?.get() ?: return
+            activity.runOnUiThread { activity.finish() }
         }
 
         fun isShowing(): Boolean = shown?.get() != null

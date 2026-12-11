@@ -164,7 +164,8 @@ internal class VaultController(
         if (!live(fill)) return finish(fill, "vault_unavailable")
         val current = foreground()
         if (current == fill.target) {
-            return apply(fill, cipher)
+            service.bridge.withSession(fill.generation) { apply(fill, cipher) } ?: finish(fill, "device_disconnected")
+            return
         }
         if (SystemClock.elapsedRealtime() >= returnBy) return finish(fill, "manual_entry_required")
         main.postDelayed({ awaitForeground(fill, cipher, returnBy) }, 50)
@@ -179,11 +180,15 @@ internal class VaultController(
                 val kind = if (fill.entry.kind == VaultKind.Login) VaultField.Password else VaultField.CardNumber
                 service.secrets.rememberVaultValue(value, digits = kind == VaultField.CardNumber)
                 val userRef = fill.input.usernameRef
+                val tool = if (kind == VaultField.Password) "fill_credential" else "use_payment_method"
                 if (userRef != null) {
                     service.secrets.rememberVaultValue(username)
                     if (!write(fill, userRef, VaultField.Username, username)) return@use false
+                    service.recordManualStep(fill.target.app, tool)
                 }
-                write(fill, fill.input.ref, kind, value)
+                val filled = write(fill, fill.input.ref, kind, value)
+                if (filled && userRef == null) service.recordManualStep(fill.target.app, tool)
+                filled
             }
         }.getOrDefault(false)
         finish(fill, if (success) null else "manual_entry_required")

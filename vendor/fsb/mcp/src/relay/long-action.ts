@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PHONE_ALLOWLIST } from '../phone/tool-surface.js';
 import { PHONE_TOOLS, type PhoneTool } from '../phone/parity-tools.js';
-import { currentBindingId, notifyDevice } from './device-hub.js';
+import { currentBindingId, dispatchFrame, notifyDevice } from './device-hub.js';
 import { dispatchTool } from './dispatch.js';
 import { invocationKey, recall, remember, type RelayCaller } from './idempotency.js';
 
@@ -57,18 +57,25 @@ export async function runRemoteTask(invocationHandle: string, caller?: RelayCall
   return { handle };
 }
 
-export function stopRemoteTask(handle: unknown, caller?: RelayCaller): Record<string, unknown> {
+export async function stopRemoteTask(handle: unknown, caller?: RelayCaller): Promise<Record<string, unknown>> {
   const task = typeof handle === 'string' ? tasks.get(handle) : undefined;
   if (!task || !caller || task.ownerId !== caller.ownerId) {
     return { success: false, errorCode: 'handle_required' };
   }
   if (task.status === 'stopped') return { success: true, handle, stopped: true };
-  const deviceNotified = notifyDevice(task.bindingId, 'mcp:execute-action', {
-    tool: 'stop_task',
-    params: { handle: task.handle },
+  const reply = await dispatchFrame({
+    id: randomUUID(),
+    bindingId: task.bindingId,
+    type: 'mcp:execute-action',
+    payload: { tool: 'stop_task', params: { handle: task.handle } },
   });
+  // After a reconnect the phone can confirm that the previously issued handle is gone.
+  const absent = reply.errorCode === 'handle_not_found';
+  if (!absent && (!reply.success || reply.payload?.status !== 'stopped' || reply.payload?.handle !== handle)) {
+    return { success: false, handle, errorCode: reply.errorCode ?? 'stop_unconfirmed' };
+  }
   task.status = 'stopped';
-  return { success: true, handle, stopped: true, deviceNotified };
+  return { success: true, handle, stopped: true, deviceNotified: true };
 }
 
 export function statusRemoteTask(handle: unknown, caller?: RelayCaller): Record<string, unknown> {

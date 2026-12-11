@@ -3,6 +3,8 @@ package com.fullselfbrowsing.phone.safety
 class ConfirmationGate(
     private val now: () -> Long = { System.currentTimeMillis() },
 ) {
+    @Volatile var promptId: String? = null
+        private set
     var pendingTool: String? = null
         private set
     var pendingPackage: String? = null
@@ -39,6 +41,7 @@ class ConfirmationGate(
         approvedPackage = null
         approvedRef = null
         openedAt = now()
+        promptId = java.util.UUID.randomUUID().toString()
     }
 
     fun resolve(confirm: Boolean) {
@@ -57,6 +60,10 @@ class ConfirmationGate(
             approvedRef = null
         }
         onResolved?.invoke(confirm && approvedTool != null)
+    }
+
+    fun resolvePrompt(id: String, confirm: Boolean) {
+        if (promptId == id) resolve(confirm)
     }
 
     fun matches(tool: String, packageName: String? = null, ref: String? = null): Boolean {
@@ -88,6 +95,7 @@ class ConfirmationGate(
     }
 
     private fun clearPending() {
+        promptId = null
         pendingTool = null
         pendingPackage = null
         pendingRef = null

@@ -8,10 +8,14 @@ data class Envelope(
 
 object EnvelopeCodec {
     fun field(text: String, name: String): String? {
-        val quoted = Regex(""""$name"\s*:\s*"([^"]*)"""").find(text)
-        if (quoted != null) return quoted.groupValues[1]
-        val number = Regex(""""$name"\s*:\s*(-?\d+)""").find(text)
-        return number?.groupValues?.get(1)
+        val frame = runCatching { org.json.JSONObject(text) }.getOrNull() ?: return null
+        val payload = frame.optJSONObject("payload")
+        val value = frame.opt(name) ?: payload?.opt(name) ?: payload?.optJSONObject("params")?.opt(name)
+        return when (value) {
+            is String -> value
+            is Number -> value.toString()
+            else -> null
+        }
     }
 
     fun encode(id: String, type: String, payloadJson: String): String {

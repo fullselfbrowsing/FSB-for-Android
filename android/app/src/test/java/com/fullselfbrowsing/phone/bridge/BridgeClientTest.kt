@@ -1,5 +1,9 @@
 package com.fullselfbrowsing.phone.bridge
 
+import com.fullselfbrowsing.phone.act.ActionExecutor
+import com.fullselfbrowsing.phone.act.AdaptedSink
+import com.fullselfbrowsing.phone.indicator.OverlayBadge
+import com.fullselfbrowsing.phone.project.RefTable
 import com.fullselfbrowsing.phone.indicator.KillSwitch
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import okhttp3.Request
@@ -12,6 +16,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class BridgeClientTest {
     @Test
@@ -128,7 +135,7 @@ class BridgeClientTest {
         assertEquals("TOOL_ABSENT", run.errorCode)
         val relay = BridgeClient(TokenStore(Files.createTempDirectory("fsb-relay").toFile()), SafetySupervisor())
         var gestured = false
-        relay.actionHandler = {
+        relay.actionHandler = { _, _ ->
             gestured = true
             HandleResult(success = true, errorCode = null)
         }
@@ -155,7 +162,7 @@ class BridgeClientTest {
     @Test
     fun anAllowedActionUsesTheInstalledHandler() {
         val client = BridgeClient(TokenStore(Files.createTempDirectory("fsb-b3").toFile()), SafetySupervisor())
-        client.actionHandler = { raw ->
+        client.actionHandler = { _, _ ->
             HandleResult(success = true, errorCode = null, payload = mapOf("tool" to "scroll"))
         }
         val result = client.handle("""{"id":"a2","type":"mcp:execute-action","payload":{"tool":"scroll","params":{"direction":"down"}}}""")
@@ -169,7 +176,7 @@ class BridgeClientTest {
         val client = BridgeClient(TokenStore(Files.createTempDirectory("fsb-gate").toFile()), supervisor)
         var shown = 0
         client.onConfirmation = { shown++ }
-        client.actionHandler = {
+        client.actionHandler = { _, _ ->
             supervisor.gate.open("cdpClickAt")
             HandleResult(false, "confirmation_pending")
         }
@@ -177,6 +184,78 @@ class BridgeClientTest {
         assertTrue(client.handle(raw).hold)
         assertFalse(client.handle(raw).hold)
         assertEquals(1, shown)
+    }
+
+    @Test fun replayArgumentsDecodeAndroidEscapedSlashes() {
+        val frame = """{"type":"mcp:execute-action","payload":{"tool":"navigate","params":{"url":"app:\/\/com.example.notes"}}}"""
+        assertEquals("app://com.example.notes", EnvelopeCodec.field(frame, "url"))
+    }
+
+    @Test fun replacementEndsPreviousSessionExactlyOnceAndInvalidatesItsApprovals() {
+        val listeners = mutableListOf<SocketEvents>()
+        val sockets = object : DeviceSocket {
+            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
+                listeners += events
+                return TestSocket(url)
+            }
+        }
+        val client = BridgeClient(TokenStore(Files.createTempDirectory("fsb-session").toFile()), SafetySupervisor(), sockets)
+        var cleanups = 0
+        client.onDisconnected = { cleanups++ }
+        try {
+            val old = client.openAuth("one", "secret")
+            val generation = client.connectionGeneration
+            client.openPair("next")
+            listeners.first().onClosed(old)
+            assertEquals(1, cleanups)
+            assertFalse(client.withSession(generation) { true } == true)
+            assertEquals(true, client.withSession(client.connectionGeneration) { true })
+        } finally {
+            client.shutDown()
+        }
+    }
+
+    @Test fun disconnectDuringScreenReadPreventsDispatchAfterReconnect() {
+        lateinit var listener: SocketEvents
+        val sockets = object : DeviceSocket {
+            override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
+                listener = events
+                return TestSocket(url)
+            }
+        }
+        val supervisor = SafetySupervisor()
+        val client = BridgeClient(TokenStore(Files.createTempDirectory("fsb-dispatch").toFile()), supervisor, sockets)
+        val reading = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val sink = AdaptedSink()
+        val executor = ActionExecutor(supervisor, sink, RefTable(), OverlayBadge(), 33, tree = {
+            reading.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+            "screen"
+        })
+        client.actionHandler = { raw, generation ->
+            val result = executor.execute(raw) { operation -> client.withSession(generation, operation) }
+            HandleResult(result.success, result.errorCode)
+        }
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val socket = client.openAuth("first", "secret")
+            val first = listener
+            val frame = """{"id":"tap","type":"mcp:execute-action","payload":{"tool":"cdpClickAt","params":{"x":12,"y":18}}}"""
+            val action = workers.submit { first.onMessage(socket, frame) }
+            assertTrue(reading.await(2, TimeUnit.SECONDS))
+            workers.submit {
+                first.onClosed(socket)
+                client.openAuth("second", "secret")
+            }.get(2, TimeUnit.SECONDS)
+            resume.countDown()
+            action.get(2, TimeUnit.SECONDS)
+            assertEquals(0, sink.strokes)
+        } finally {
+            resume.countDown()
+            workers.shutdownNow()
+            client.shutDown()
+        }
     }
 
     private fun qr(exp: Long, dial: String, purpose: String, name: String = ""): String {

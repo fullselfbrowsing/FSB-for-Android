@@ -43,7 +43,10 @@ class PairScanActivity : ComponentActivity() {
     private var cameraGranted by mutableStateOf(false)
     private var scanStatus by mutableStateOf("")
     private var finishedScan = false
+    private var permissionResultReceived = false
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissionResultReceived = true
+        if (hasWindowFocus()) awaitingCameraPermission = false
         cameraGranted = it
     }
 
@@ -51,6 +54,8 @@ class PairScanActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        awaitingCameraPermission = savedInstanceState?.getBoolean(CAMERA_REQUEST) == true
+        permissionResultReceived = savedInstanceState?.getBoolean(CAMERA_RESULT) == true
         enableEdgeToEdge()
         setContent {
             FsbProductTheme {
@@ -65,7 +70,7 @@ class PairScanActivity : ComponentActivity() {
                             )
                         } else {
                             Text("The camera reads the pairing code from your computer.")
-                            Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) {
+                            Button(onClick = { requestCamera() }) {
                                 Text("Allow camera")
                             }
                         }
@@ -73,7 +78,23 @@ class PairScanActivity : ComponentActivity() {
                 }
             }
         }
-        if (!cameraGranted && savedInstanceState == null) cameraPermission.launch(Manifest.permission.CAMERA)
+        if (!cameraGranted && savedInstanceState == null) requestCamera()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && permissionResultReceived) awaitingCameraPermission = false
+    }
+
+    private fun requestCamera() {
+        permissionResultReceived = false
+        awaitingCameraPermission = true
+        try {
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        } catch (error: RuntimeException) {
+            awaitingCameraPermission = false
+            throw error
+        }
     }
 
     private fun bindCamera(view: PreviewView) {
@@ -124,7 +145,14 @@ class PairScanActivity : ComponentActivity() {
         finish()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(CAMERA_REQUEST, awaitingCameraPermission)
+        outState.putBoolean(CAMERA_RESULT, permissionResultReceived)
+    }
+
     override fun onDestroy() {
+        if (!isChangingConfigurations) awaitingCameraPermission = false
         cameraProvider?.unbindAll()
         if (scannerDelegate.isInitialized()) scanner.close()
         analyzerExecutor.shutdown()
@@ -132,7 +160,11 @@ class PairScanActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val CAMERA_RESULT = "camera-permission-result"
+        private const val CAMERA_REQUEST = "requesting-camera"
         const val RESULT_QR = "fsb-pairing-code"
+        @Volatile internal var awaitingCameraPermission = false
+            private set
         @Volatile internal var showing = false
             private set
     }

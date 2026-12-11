@@ -44,6 +44,9 @@ internal class ReplayJournal(
         }
         val resource = resourceId?.takeIf { stableResource.matches(it) }
         val step = when {
+            tool == "fill_credential" -> ReplayStep(pkg, "manual", "Filled saved login")
+            tool == "use_payment_method" -> ReplayStep(pkg, "manual", "Filled saved payment method")
+            tool == "invoke_capability" -> ReplayStep(pkg, "manual", "Invoked approved app capability")
             effect == Effect.Send -> ReplayStep(pkg, "manual", "Tapped Send")
             messaging(pkg) -> ReplayStep(pkg, "manual",
                 if (tool == "click") "Opened or changed a chat view" else "Interacted with a chat")
@@ -165,7 +168,7 @@ internal class ReplayJournal(
         private const val MAX_STEPS = 40
         private const val MAX_BYTES = 3_000_000L
         private val stableResource = Regex("[A-Za-z0-9_.]{1,160}:id/[A-Za-z_][A-Za-z0-9_]{0,99}")
-        private val textTools = setOf("type", "type_text", "cdpInsertText", "clearInput", "insert_text", "fill_credential")
+        private val textTools = setOf("type", "type_text", "cdpInsertText", "clearInput", "insert_text")
         private val chatPackages = setOf("com.whatsapp", "org.telegram.messenger", "org.thoughtcrime.securesms", "com.slack", "com.discord")
 
         private fun messaging(pkg: String): Boolean =
