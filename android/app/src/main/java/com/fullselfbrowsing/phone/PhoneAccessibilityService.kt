@@ -148,6 +148,17 @@ class PhoneAccessibilityService : AccessibilityService() {
                 deviceUiVisible() || capabilities.busy || recording.busy || approvedAction != null
             }
             client.screenGuard = { screenRefusal(readWindows()) }
+            client.onPairFailed = {
+                // The sentence is about Wi-Fi. The cable and the relay keep their own status.
+                if (client.sessionPurpose == com.fullselfbrowsing.phone.bridge.PairingPayload.LAN) {
+                    HandsetState.pairFailed.value = true
+                }
+            }
+            client.onReconnectStalled = {
+                if (client.sessionPurpose == com.fullselfbrowsing.phone.bridge.PairingPayload.LAN) {
+                    HandsetState.unreachable.value = true
+                }
+            }
             client.onPaired = {
                 HandsetState.paired(this, pairingLabel)
                 badge.refresh()
@@ -155,6 +166,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             client.onAuthSocketOpened = {
                 HandsetState.reconnecting.value = false
+                HandsetState.unreachable.value = false
                 badge.refresh()
                 refreshNotification()
             }
@@ -328,7 +340,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val client = bridge
         val pending = PendingPair.take(filesDir)
         if (pending != null) {
-            beginPair(pending.token, pending.dial, pending.purpose, pending.displayName)
+            beginPair(pending.token, pending.dial, pending.purpose, pending.displayName, pending.fingerprint)
         } else if (client.reconnectAuth().ok) {
             val store = TokenStore(filesDir)
             val id = store.readDeviceId()
@@ -361,12 +373,21 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
     internal fun sessionRows() = recorder.journal?.summaries().orEmpty()
 
-    fun beginPair(token: String, dial: String = com.fullselfbrowsing.phone.bridge.PairingPayload.LOOPBACK, purpose: String = com.fullselfbrowsing.phone.bridge.PairingPayload.PURPOSE, displayName: String = "") {
+    fun beginPair(
+        token: String,
+        dial: String = com.fullselfbrowsing.phone.bridge.PairingPayload.LOOPBACK,
+        purpose: String = com.fullselfbrowsing.phone.bridge.PairingPayload.PURPOSE,
+        displayName: String = "",
+        fingerprint: String = "",
+    ) {
         if (!com.fullselfbrowsing.phone.bridge.PairingPayload.dialAllowed(purpose, dial)) return
         if (!com.fullselfbrowsing.phone.bridge.PairingPayload.consume(token)) return
         pairingLabel = ConsentCopy.labelFor(purpose, displayName)
+        HandsetState.pairFailed.value = false
         bridge.pendingDial = dial
         bridge.sessionPurpose = purpose
+        // The Wi-Fi socket trusts only the certificate this fingerprint names.
+        bridge.pendingFingerprint = fingerprint.takeIf { it.isNotEmpty() }
         bridge.openPair(token)
     }
 

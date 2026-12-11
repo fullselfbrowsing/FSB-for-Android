@@ -42,6 +42,7 @@ class ConsentActivity : ComponentActivity() {
 
     private val openScanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
+            HandsetState.pairFailed.value = false
             val raw = result.data?.getStringExtra(PairScanActivity.RESULT_QR)
             scanned = raw?.let { PairingPayload.parse(it, System.currentTimeMillis()) }?.takeIf { it.ok }
             pairingStatus = if (scanned == null) "This pairing code expired. Scan a fresh code." else ""
@@ -66,6 +67,8 @@ class ConsentActivity : ComponentActivity() {
         val paused by HandsetState.paused.collectAsState()
         val reconnecting by HandsetState.reconnecting.collectAsState()
         val stopped by HandsetState.stopped.collectAsState()
+        val pairFailed by HandsetState.pairFailed.collectAsState()
+        val unreachable by HandsetState.unreachable.collectAsState()
         var panel by rememberSaveable { mutableStateOf(false) }
         val qr = scanned
         val scan = { openScanner.launch(Intent(this, PairScanActivity::class.java)) }
@@ -104,7 +107,7 @@ class ConsentActivity : ComponentActivity() {
                         Text("Phone", fontFamily = mono)
                     }
                     Text(HandsetState.agent.collectAsState().value, fontSize = 22.sp)
-                    Text(if (reconnecting) "The phone is reconnecting to the paired terminal."
+                    Text(if (reconnecting) ConsentCopy.reconnectingText(unreachable)
                         else if (paused) "The agent is paused. Resume when you’re ready for it to act again."
                         else "Bound. The agent can drive other apps. A touch on the screen pauses it.")
                     if (paused) Primary("Resume agent") { PhoneAccessibilityService.active?.pauseLatch?.clearFromResumeControl() }
@@ -115,6 +118,8 @@ class ConsentActivity : ComponentActivity() {
                         }
                     }
                 }
+                if (pairFailed && !(reconnecting && unreachable)) Text(ConsentCopy.pairFailed)
+                if (pairFailed || (reconnecting && unreachable)) Primary("Scan a fresh code", onClick = scan)
                 Facts("Kill switch" to "Press volume down three times fast, or tap Stop in the notification.",
                     "Never opened by the agent" to blockedSummary)
                 Secondary("Control panel") { panel = true }
@@ -134,9 +139,11 @@ class ConsentActivity : ComponentActivity() {
                 }
             }
             if (qr != null) Text("Code expires in %d:%02d".format(remaining / 60, remaining % 60), fontFamily = mono)
-            Facts("What will run" to ConsentCopy.whatWillRun, "Task" to ConsentCopy.taskFor(label),
+            Facts("What will run" to ConsentCopy.whatWillRun,
+                "Task" to ConsentCopy.taskFor(label, qr?.purpose.orEmpty(), qr?.dial.orEmpty()),
                 "Allowed packages" to ConsentCopy.allowedPackages, "Duration" to ConsentCopy.duration)
-            if (pairingStatus.isNotBlank()) Text(pairingStatus)
+            val status = ConsentCopy.pairingStatus(pairingStatus, pairFailed && qr == null)
+            if (status.isNotBlank()) Text(status)
             if (qr == null) {
                 Text(ConsentCopy.restrictedSettings, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 Primary("Scan pairing QR", onClick = scan)
@@ -173,12 +180,12 @@ class ConsentActivity : ComponentActivity() {
         }
         val service = PhoneAccessibilityService.active
         if (service == null) {
-            PendingPair.save(filesDir, qr.token, qr.dial, qr.purpose, qr.displayName, qr.exp)
+            PendingPair.save(filesDir, qr.token, qr.dial, qr.purpose, qr.displayName, qr.exp, qr.fingerprint)
             pairingStatus = "Enable Full Self Browsing in Accessibility before the code expires."
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
             service.pauseLatch.clearFromResumeControl()
-            service.beginPair(qr.token, qr.dial, qr.purpose, qr.displayName)
+            service.beginPair(qr.token, qr.dial, qr.purpose, qr.displayName, qr.fingerprint)
             pairingStatus = "Pairing request sent."
         }
     }
