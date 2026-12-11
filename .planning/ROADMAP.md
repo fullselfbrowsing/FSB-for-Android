@@ -275,11 +275,20 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
   5. A phone attached through the listener receives calls when another process owns port 7225, and it reconnects with device:auth over the same pinned TLS after the server restarts.
   6. If no phone or emulator is available for the end-to-end check, that gap is logged in android/DEVICE-GAP.md and the automated checks still pass.
 
-**Plans:** 0 plans
+**Plans:** 0/3 plans complete
 
 Plans:
+**Wave 1**
 
-- [ ] TBD (run /gsd-plan-phase 8 to break down)
+- [ ] 08-01-PLAN.md — Certificate, TLS listener, phone-mode startup, and the Wi-Fi code from pair --phone
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 08-02-PLAN.md — Phone allowlist for the Wi-Fi dial, pinned TLS, stored fingerprint, and the failure message
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 08-03-PLAN.md — Installer ends on the Wi-Fi code, documentation, full verification, and the device record
 
 **Research:** skip — the approved implementation plan names the files, the QR format, and the tests.
 
@@ -298,7 +307,7 @@ Relay fallback when Wi-Fi fails, automatic discovery after an address change, an
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
-| 8. Wi-Fi pairing | 0/0 | Not planned | - |
+| 8. Wi-Fi pairing | 0/3 | Planned | - |
 
 Split work, not a second mapping: The separate listener for TS-LAN is proven in Phase 2; that ID closes in Phase 8, when the listener starts in production and the phone dials it. TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
 
@@ -320,4 +329,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
 | 7. Distribution record | 2/2 | Complete | 2026-12-11 |
-| 8. Wi-Fi pairing | 0/0 | Not planned | - |
+| 8. Wi-Fi pairing | 0/3 | Planned | - |
