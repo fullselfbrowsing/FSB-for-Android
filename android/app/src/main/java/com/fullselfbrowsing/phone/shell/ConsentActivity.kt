@@ -5,51 +5,44 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.fullselfbrowsing.phone.PhoneAccessibilityService
-import com.fullselfbrowsing.phone.R
 import com.fullselfbrowsing.phone.bridge.PairingPayload
 import com.fullselfbrowsing.phone.bridge.ParsedQr
 import com.fullselfbrowsing.phone.bridge.PendingPair
+import kotlinx.coroutines.delay
+
+internal class PairReviewModel : androidx.lifecycle.ViewModel() {
+    var scanned by mutableStateOf<ParsedQr?>(null)
+    var status by mutableStateOf("")
+}
 
 class ConsentActivity : ComponentActivity() {
-    private var scanned by mutableStateOf<ParsedQr?>(null)
-    private var pairingStatus by mutableStateOf("")
-    private var serviceEnabled by mutableStateOf(false)
+    private val review by viewModels<PairReviewModel>()
+    private var scanned: ParsedQr?
+        get() = review.scanned
+        set(value) { review.scanned = value }
+    private var pairingStatus: String
+        get() = review.status
+        set(value) { review.status = value }
+
     private val openScanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
+            HandsetState.pairFailed.value = false
             val raw = result.data?.getStringExtra(PairScanActivity.RESULT_QR)
             scanned = raw?.let { PairingPayload.parse(it, System.currentTimeMillis()) }?.takeIf { it.ok }
             pairingStatus = if (scanned == null) "This pairing code expired. Scan a fresh code." else ""
@@ -59,30 +52,113 @@ class ConsentActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        HandsetState.restore(this)
         enableEdgeToEdge()
         setContent {
             FsbProductTheme {
-                val qr = scanned
-                ConsentScreen(
-                    agentLabel = qr?.let { ConsentCopy.labelFor(it.purpose, it.displayName) } ?: ConsentCopy.agentLabel,
-                    reviewingPair = qr != null,
-                    serviceEnabled = serviceEnabled,
-                    pairingStatus = pairingStatus,
-                    onScan = { openScanner.launch(Intent(this, PairScanActivity::class.java)) },
-                    onPair = ::authorizePair,
-                    onCancel = { scanned = null },
-                    onResumeAgent = {
-                        PhoneAccessibilityService.active?.pauseLatch?.clearFromResumeControl()
-                        pairingStatus = "Agent resumed."
-                    },
-                )
+                Shell()
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        serviceEnabled = PhoneAccessibilityService.active != null
+    @Composable
+    private fun Shell() {
+        val bound by HandsetState.bound.collectAsState()
+        val paused by HandsetState.paused.collectAsState()
+        val reconnecting by HandsetState.reconnecting.collectAsState()
+        val stopped by HandsetState.stopped.collectAsState()
+        val pairFailed by HandsetState.pairFailed.collectAsState()
+        val unreachable by HandsetState.unreachable.collectAsState()
+        var panel by rememberSaveable { mutableStateOf(false) }
+        val qr = scanned
+        val scan = { openScanner.launch(Intent(this, PairScanActivity::class.java)) }
+        val vault = { startActivity(Intent(this, VaultActivity::class.java)) }
+        val stop = { PhoneAccessibilityService.active?.stopAgent(); Unit }
+        BackHandler(qr != null || panel) { if (qr != null) scanned = null else panel = false }
+        if (stopped.isNotEmpty() && qr == null) {
+            Page {
+                Header("Stopped")
+                Panel(border = Color(0x73EF4444)) {
+                    Text("■", color = Color(0xFFEF4444))
+                    Hero("Agent stopped", "")
+                    Text(stopped)
+                    Text("Control is back with you. Pair again when you want the agent back.", color = colors.onSurfaceVariant)
+                }
+                Panel {
+                    Text("FSB also stops on its own when", color = colors.onSurfaceVariant)
+                    for (reason in listOf("Advanced Protection is on", "the phone is locked", "a blocked app comes to the front",
+                        "pairing is lost", "the screen holds instructions aimed at the agent")) Text("•  $reason")
+                }
+                Primary("Pair again") { HandsetState.dismiss(this@ConsentActivity); panel = false; scan() }
+                Secondary("Done") { HandsetState.dismiss(this@ConsentActivity); finish() }
+            }
+        } else if (panel && qr == null && bound) {
+            ControlPanel(paused, scan, vault, stop) { panel = false }
+        } else if (bound && qr == null) {
+            Page {
+                Header(if (reconnecting) "Reconnecting" else if (paused) "Paused" else "Bound")
+                Panel {
+                    Row(Modifier.fillMaxWidth().background(colors.background, shape).padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Agent", fontFamily = mono)
+                        Text("→", color = colors.primary)
+                        Wordmark()
+                        Text("→", color = colors.primary)
+                        Text("Phone", fontFamily = mono)
+                    }
+                    Text(HandsetState.agent.collectAsState().value, fontSize = 22.sp)
+                    Text(if (reconnecting) ConsentCopy.reconnectingText(unreachable)
+                        else if (paused) "The agent is paused. Resume when you’re ready for it to act again."
+                        else "Bound. The agent can drive other apps. A touch on the screen pauses it.")
+                    if (paused) Primary("Resume agent") { PhoneAccessibilityService.active?.pauseLatch?.clearFromResumeControl() }
+                    else Secondary("Pause agent") {
+                        PhoneAccessibilityService.active?.apply {
+                            gestureSink.cancelInFlight()
+                            pauseLatch.trip()
+                        }
+                    }
+                }
+                if (pairFailed && !(reconnecting && unreachable)) Text(ConsentCopy.pairFailed)
+                if (pairFailed || (reconnecting && unreachable)) Primary("Scan a fresh code", onClick = scan)
+                Facts("Kill switch" to "Press volume down three times fast, or tap Stop in the notification.",
+                    "Never opened by the agent" to blockedSummary)
+                Secondary("Control panel") { panel = true }
+                Secondary("Phone vault", onClick = vault)
+                StopButton(stop)
+            }
+        } else Page {
+            val label = qr?.let { ConsentCopy.labelFor(it.purpose, it.displayName) } ?: ConsentCopy.agentLabel
+            Header(if (qr == null) "Not paired" else "Review pairing")
+            Badge(if (qr == null) label else "Code scanned")
+            if (qr == null) Hero("Give your agent a real ", "phone.") else Hero("Pair with ", label)
+            var remaining by remember(qr) { mutableLongStateOf(secondsRemaining(qr?.exp ?: 0L, System.currentTimeMillis())) }
+            LaunchedEffect(qr) {
+                if (qr != null) while (remaining > 0) {
+                    delay(200)
+                    remaining = secondsRemaining(qr.exp, System.currentTimeMillis())
+                }
+            }
+            if (qr != null) Text("Code expires in %d:%02d".format(remaining / 60, remaining % 60), fontFamily = mono)
+            Facts("What will run" to ConsentCopy.whatWillRun,
+                "Task" to ConsentCopy.taskFor(label, qr?.purpose.orEmpty(), qr?.dial.orEmpty()),
+                "Allowed packages" to ConsentCopy.allowedPackages, "Duration" to ConsentCopy.duration)
+            val status = ConsentCopy.pairingStatus(pairingStatus, pairFailed && qr == null)
+            if (status.isNotBlank()) Text(status)
+            if (qr == null) {
+                Text(ConsentCopy.restrictedSettings, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Primary("Scan pairing QR", onClick = scan)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Secondary("Accessibility settings", Modifier.weight(1f)) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    Secondary("Phone vault", Modifier.weight(1f), vault)
+                }
+            } else {
+                if (remaining == 0L) {
+                    Text("This pairing code expired.")
+                    Primary("Scan a fresh code", onClick = scan)
+                } else Primary("Allow pairing", onClick = ::authorizePair)
+                Secondary("Cancel") { scanned = null }
+            }
+        }
     }
 
     override fun onStart() {
@@ -104,12 +180,12 @@ class ConsentActivity : ComponentActivity() {
         }
         val service = PhoneAccessibilityService.active
         if (service == null) {
-            PendingPair.save(filesDir, qr.token, qr.dial, qr.purpose, qr.displayName, qr.exp)
+            PendingPair.save(filesDir, qr.token, qr.dial, qr.purpose, qr.displayName, qr.exp, qr.fingerprint)
             pairingStatus = "Enable Full Self Browsing in Accessibility before the code expires."
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
             service.pauseLatch.clearFromResumeControl()
-            service.beginPair(qr.token, qr.dial, qr.purpose)
+            service.beginPair(qr.token, qr.dial, qr.purpose, qr.displayName, qr.fingerprint)
             pairingStatus = "Pairing request sent."
         }
     }
@@ -120,120 +196,4 @@ class ConsentActivity : ComponentActivity() {
     }
 }
 
-@Composable
-fun FsbProductTheme(content: @Composable () -> Unit) {
-    check(!FsbTokens.dynamicColor) { "Product theme does not follow the device palette." }
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val scheme = if (dark) {
-        darkColorScheme(
-            primary = FsbTokens.color(FsbTokens.productAccent),
-            onPrimary = FsbTokens.color("ffffff"),
-            background = FsbTokens.color(FsbTokens.darkBackground),
-            surface = FsbTokens.color(FsbTokens.darkBackground),
-            onBackground = FsbTokens.color(FsbTokens.darkText),
-            onSurface = FsbTokens.color(FsbTokens.darkText),
-        )
-    } else {
-        lightColorScheme(
-            primary = FsbTokens.color(FsbTokens.productAccent),
-            onPrimary = FsbTokens.color("ffffff"),
-            background = FsbTokens.color(FsbTokens.lightBackground),
-            surface = FsbTokens.color(FsbTokens.card),
-            onBackground = FsbTokens.color(FsbTokens.lightText),
-            onSurface = FsbTokens.color(FsbTokens.lightText),
-        )
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
-}
-
-@Composable
-private fun ConsentScreen(
-    agentLabel: String,
-    reviewingPair: Boolean,
-    serviceEnabled: Boolean,
-    pairingStatus: String,
-    onScan: () -> Unit,
-    onPair: () -> Unit,
-    onCancel: () -> Unit,
-    onResumeAgent: () -> Unit,
-) {
-    val motionScale = motionScale()
-    val context = LocalContext.current
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-        ) {
-            Text(
-                text = "Full Self Browsing",
-                fontFamily = wordmarkFamily(),
-                fontWeight = FontWeight.Thin,
-                style = MaterialTheme.typography.headlineMedium,
-                color = FsbTokens.color(FsbTokens.productAccent),
-            )
-            Spacer(modifier = Modifier.height(if (motionScale == 0f) 12.dp else 8.dp))
-            Text(
-                text = agentLabel,
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            ConsentCard(title = "What will run", body = ConsentCopy.whatWillRun)
-            ConsentCard(title = "Task", body = ConsentCopy.taskFor(agentLabel))
-            ConsentCard(title = "Allowed packages", body = ConsentCopy.allowedPackages)
-            ConsentCard(title = "Duration", body = ConsentCopy.duration)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = ConsentCopy.restrictedSettings,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            if (reviewingPair) {
-                Button(onClick = onPair) { Text("Allow pairing") }
-                TextButton(onClick = onCancel) { Text("Cancel") }
-            } else {
-                Button(onClick = onScan) { Text("Scan pairing QR") }
-                if (serviceEnabled) TextButton(onClick = onResumeAgent) { Text("Resume agent") }
-                TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
-                    Text("Accessibility settings")
-                }
-            }
-            if (pairingStatus.isNotBlank()) Text(pairingStatus)
-            TextButton(onClick = { context.startActivity(Intent(context, VaultActivity::class.java)) }) {
-                Text("Phone vault")
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConsentCard(title: String, body: String) {
-    Card(
-        modifier = Modifier.padding(bottom = 12.dp),
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(FsbTokens.radiusMd.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, FsbTokens.color(FsbTokens.hairline).copy(alpha = 0.16f)),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = title, style = MaterialTheme.typography.labelLarge)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = body, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
-}
-
-@Composable
-private fun wordmarkFamily(): FontFamily {
-    return FontFamily(
-        Font(R.font.poppins_100, FontWeight.Thin),
-        Font(R.font.poppins_900, FontWeight.Black),
-    )
-}
-
-@Composable
-private fun motionScale(): Float {
-    val resolver = LocalContext.current.contentResolver
-    return Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-}
+internal fun secondsRemaining(expiry: Long, now: Long) = ((expiry - now).coerceAtLeast(0L) + 999L) / 1000L

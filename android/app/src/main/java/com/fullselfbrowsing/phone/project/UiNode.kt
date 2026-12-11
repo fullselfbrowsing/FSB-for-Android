@@ -1,5 +1,7 @@
 package com.fullselfbrowsing.phone.project
 
+internal const val MAX_SCREEN_NODES = 4_096
+
 data class Bounds(
     val left: Int = 0,
     val top: Int = 0,
@@ -28,6 +30,7 @@ data class UiNode(
     val children: List<UiNode> = emptyList(),
     val packageName: String = "",
     val windowType: Int = 1,
+    val editable: Boolean = false,
 )
 
 data class Fixture(

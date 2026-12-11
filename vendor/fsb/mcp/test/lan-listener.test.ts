@@ -1,11 +1,19 @@
 import './bridge-test-home.js';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
+import { connect as netConnect } from 'node:net';
 import { describe, test } from 'node:test';
+import type { TLSSocket } from 'node:tls';
 import WebSocket from 'ws';
 import { getBridgeAuthPath, rotateBridgeSessionSecret } from '../src/bridge-auth.js';
 import { WebSocketBridge } from '../src/bridge.js';
 import { LanListener } from '../src/lan-listener.js';
+import { isLocalPeer, isPrivateIpv4 } from '../src/phone/lan-address.js';
+import { loadOrCreateLanIdentity } from '../src/phone/lan-identity.js';
+import { startPhoneLan } from '../src/phone/lan-start.js';
+import { issuePairingToken } from '../src/phone/pair-qr.js';
 
 const OTHER_DEVICE_ID = 'OtherDev1';
 
@@ -53,6 +61,65 @@ function onceClose(ws: WebSocket, ms = 1500): Promise<string> {
       resolve(Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason ?? ''));
     });
   });
+}
+
+async function until(check: () => boolean, ms = 1500): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (check()) return true;
+    await delay(20);
+  }
+  return check();
+}
+
+/** A phone stand-in: dials wss:// and records the fingerprint of the certificate it was shown. */
+function pinnedClient(port: number): { ws: WebSocket; frames: string[]; seenFingerprint: () => string | null } {
+  let seen: string | null = null;
+  const ws = new WebSocket(`wss://127.0.0.1:${port}`, { rejectUnauthorized: false });
+  ws.on('upgrade', (response: IncomingMessage) => {
+    const raw = (response.socket as TLSSocket).getPeerCertificate(true).raw;
+    seen = createHash('sha256').update(raw).digest('base64url');
+  });
+  ws.on('error', () => {
+    // Recorded through onceOpen and onceClose.
+  });
+  return { ws, frames: collect(ws), seenFingerprint: () => seen };
+}
+
+async function pairOverTls(port: number): Promise<{
+  ws: WebSocket;
+  frames: string[];
+  deviceId: string;
+  secret: string;
+  fingerprint: string | null;
+}> {
+  const payload = issuePairingToken({ now: Date.now(), dial: `wss://127.0.0.1:${port}` });
+  const client = pinnedClient(port);
+  assert.equal(await onceOpen(client.ws), true);
+  client.ws.send(JSON.stringify({ type: 'device:pair', payload: { token: payload.token } }));
+  assert.equal(
+    await until(() => client.frames.map(parsedFrame).some((frame) => frame?.type === 'device:paired')),
+    true,
+  );
+  const paired = client.frames.map(parsedFrame).find((frame) => frame?.type === 'device:paired');
+  const body = paired?.payload as { deviceId: string; secret: string };
+  return {
+    ws: client.ws,
+    frames: client.frames,
+    deviceId: body.deviceId,
+    secret: body.secret,
+    fingerprint: client.seenFingerprint(),
+  };
+}
+
+/** Answers the next forwarded frame of the given type the way a phone would. */
+function answerNext(ws: WebSocket, frames: string[], type: string): Promise<Record<string, unknown>> {
+  return (async () => {
+    assert.equal(await until(() => frames.map(parsedFrame).some((frame) => frame?.type === type)), true);
+    const request = frames.map(parsedFrame).find((frame) => frame?.type === type) as Record<string, unknown>;
+    ws.send(JSON.stringify({ id: request.id, type: 'mcp:result', payload: { success: true, snapshot: 'from-phone' } }));
+    return request;
+  })();
 }
 
 describe('lan listener', { concurrency: false }, () => {
@@ -135,6 +202,286 @@ describe('lan listener', { concurrency: false }, () => {
       good.terminate();
       bad?.terminate();
       await listener.close();
+      hub.disconnect();
+    }
+  });
+
+  test('pair and auth complete over wss and the client sees the identity fingerprint', async () => {
+    rotateBridgeSessionSecret();
+    const identity = loadOrCreateLanIdentity();
+    const hub = new WebSocketBridge({ port: 0, handshakeTimeoutMs: 4_000 });
+    await hub.connect();
+    const listener = new LanListener({ hub });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const port = listener.listeningPort();
+    let paired: Awaited<ReturnType<typeof pairOverTls>> | null = null;
+    let authed: ReturnType<typeof pinnedClient> | null = null;
+    let plain: WebSocket | null = null;
+    try {
+      paired = await pairOverTls(port);
+      assert.equal(paired.fingerprint, identity.fingerprint);
+      assert.match(paired.secret, /^[A-Za-z0-9_-]{43}$/);
+      assert.equal(
+        await until(() => paired!.frames.map(parsedFrame).some((frame) => frame?.type === 'agent:register')),
+        true,
+      );
+      paired.ws.terminate();
+
+      authed = pinnedClient(port);
+      assert.equal(await onceOpen(authed.ws), true);
+      authed.ws.send(JSON.stringify({ type: 'device:auth', payload: { secret: paired.secret } }));
+      assert.equal(
+        await until(() => authed!.frames.map(parsedFrame).some((frame) => frame?.type === 'agent:register')),
+        true,
+      );
+      const register = authed.frames.map(parsedFrame).find((frame) => frame?.type === 'agent:register');
+      assert.equal(register?.device, paired.deviceId);
+      assert.equal(authed.seenFingerprint(), identity.fingerprint);
+
+      plain = new WebSocket(`ws://127.0.0.1:${port}`);
+      assert.equal(await onceOpen(plain), false);
+    } finally {
+      paired?.ws.terminate();
+      authed?.ws.terminate();
+      plain?.terminate();
+      await listener.close();
+      hub.disconnect();
+    }
+  });
+
+  test('a listener off loopback refuses to start without TLS', async () => {
+    const hub = new WebSocketBridge({ port: 0 });
+    const listener = new LanListener({ hub });
+    await assert.rejects(
+      listener.start({ host: '0.0.0.0', port: 0 }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'LAN_TLS_REQUIRED');
+        return true;
+      },
+    );
+    assert.equal(listener.listeningPort(), 0);
+    await assert.rejects(
+      listener.start({ host: '192.168.1.23', port: 0 }),
+      (error: unknown) => (error as { code?: string }).code === 'LAN_TLS_REQUIRED',
+    );
+    assert.equal(listener.listeningPort(), 0);
+  });
+
+  test('after a server restart the phone reconnects with its secret to the same certificate', async () => {
+    rotateBridgeSessionSecret();
+    const first = startPhoneLan(new WebSocketBridge({ port: 0 }), { port: 0, host: '127.0.0.1', log: () => {} });
+    await first.settled;
+    const paired = await pairOverTls(first.port());
+    const before = paired.fingerprint;
+    paired.ws.terminate();
+    await first.close();
+
+    // A new server process has none of the first one's memory. It has the two files under ~/.fsb.
+    const bridge = new WebSocketBridge({ port: 0 });
+    bridge.requirePhoneDevice();
+    const second = startPhoneLan(bridge, { port: 0, host: '127.0.0.1', log: () => {} });
+    await second.settled;
+    const phone = pinnedClient(second.port());
+    try {
+      assert.equal(await onceOpen(phone.ws), true);
+      assert.equal(phone.seenFingerprint(), before);
+      phone.ws.send(JSON.stringify({ type: 'device:auth', payload: { secret: paired.secret } }));
+      assert.equal(
+        await until(() => phone.frames.map(parsedFrame).some((frame) => frame?.type === 'agent:register')),
+        true,
+      );
+      const register = phone.frames.map(parsedFrame).find((frame) => frame?.type === 'agent:register');
+      assert.equal(register?.device, paired.deviceId);
+      const answered = answerNext(phone.ws, phone.frames, 'mcp:get-page-snapshot');
+      const result = await bridge.sendAndWait({ type: 'mcp:get-page-snapshot', payload: {} }, { timeout: 2_000 });
+      assert.equal(result.success, true);
+      assert.equal((await answered).device, paired.deviceId);
+    } finally {
+      phone.ws.terminate();
+      await second.close();
+    }
+  });
+
+  test('a cable code is refused over the Wi-Fi listener and stays valid for the cable', async () => {
+    const identity = loadOrCreateLanIdentity();
+    const hub = new WebSocketBridge({ port: 0 });
+    const listener = new LanListener({ hub });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const cable = issuePairingToken({ now: Date.now(), dial: 'ws://127.0.0.1:7225' });
+    const stranger = pinnedClient(listener.listeningPort());
+    try {
+      assert.equal(await onceOpen(stranger.ws), true);
+      const closed = new Promise<number>((resolve) => stranger.ws.once('close', (code) => resolve(code)));
+      stranger.ws.send(JSON.stringify({ type: 'device:pair', payload: { token: cable.token } }));
+      assert.equal(await closed, 1008);
+      assert.equal(stranger.frames.map(parsedFrame).some((frame) => frame?.type === 'device:paired'), false);
+      assert.equal(hub.hasAuthenticatedDevice(), false);
+      // The attempt did not spend the code. The phone on the cable can still use it.
+      const { consumePairingToken } = await import('../src/phone/pair-qr.js');
+      assert.equal(consumePairingToken({ token: cable.token, now: Date.now() }).ok, true);
+    } finally {
+      stranger.ws.terminate();
+      await listener.close();
+    }
+  });
+
+  test('close returns while a stranger holds a connection that never finished its handshake', async () => {
+    const identity = loadOrCreateLanIdentity();
+    const hub = new WebSocketBridge({ port: 0 });
+    const listener = new LanListener({ hub });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const port = listener.listeningPort();
+    const idle = netConnect({ port, host: '127.0.0.1' });
+    const ended = new Promise<void>((resolve) => idle.once('close', () => resolve()));
+    idle.on('error', () => {
+      // A reset is one of the ways the server may end it.
+    });
+    await new Promise<void>((resolve) => idle.once('connect', () => resolve()));
+    await delay(50);
+    const started = Date.now();
+    await listener.close();
+    await ended;
+    assert.ok(Date.now() - started < 2_000);
+    assert.equal(listener.listeningPort(), 0);
+  });
+
+  test('a peer the filter refuses is dropped before any frame is read', async () => {
+    const identity = loadOrCreateLanIdentity();
+    const hub = new WebSocketBridge({ port: 0 });
+    const seen: Array<string | undefined> = [];
+    const listener = new LanListener({
+      hub,
+      allowPeer: (address) => {
+        seen.push(address);
+        return false;
+      },
+    });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const client = pinnedClient(listener.listeningPort());
+    try {
+      assert.equal(await onceOpen(client.ws), false);
+      assert.equal(client.frames.length, 0);
+      assert.ok(seen.length > 0);
+    } finally {
+      client.ws.terminate();
+      await listener.close();
+    }
+  });
+
+  test('only private and loopback peers are local', () => {
+    for (const address of ['10.1.2.3', '172.16.0.1', '172.31.255.254', '192.168.1.23', '169.254.10.10']) {
+      assert.equal(isPrivateIpv4(address), true, address);
+    }
+    for (const address of [
+      '172.32.0.1', '172.15.0.1', '8.8.8.8', '127.0.0.1', '192.168.1', '192.168.1.256', '192.168.01.5',
+      '192.168.1.5 ', '+10.0.0.1', '10.0.0.1.', 'example.local', '', '::1',
+    ]) {
+      assert.equal(isPrivateIpv4(address), false, address);
+    }
+    assert.equal(isLocalPeer('::ffff:192.168.1.5'), true);
+    assert.equal(isLocalPeer('127.0.0.1'), true);
+    assert.equal(isLocalPeer('::1'), true);
+    assert.equal(isLocalPeer('::ffff:8.8.8.8'), false);
+    assert.equal(isLocalPeer('2001:db8::1'), false);
+    assert.equal(isLocalPeer(undefined), false);
+  });
+
+  test('the ninth socket that has sent no frame is closed', async () => {
+    const identity = loadOrCreateLanIdentity();
+    const hub = new WebSocketBridge({ port: 0 });
+    const listener = new LanListener({ hub });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const port = listener.listeningPort();
+    const idle: WebSocket[] = [];
+    let ninth: WebSocket | null = null;
+    try {
+      for (let index = 0; index < 8; index += 1) {
+        const client = pinnedClient(port);
+        assert.equal(await onceOpen(client.ws), true);
+        idle.push(client.ws);
+      }
+      const extra = pinnedClient(port);
+      ninth = extra.ws;
+      const code = new Promise<number>((resolve) => {
+        extra.ws.once('close', (status) => resolve(status));
+      });
+      assert.equal(await Promise.race([code, delay(1500).then(() => -1)]), 1013);
+      assert.equal(extra.frames.length, 0);
+    } finally {
+      for (const ws of idle) ws.terminate();
+      ninth?.terminate();
+      await listener.close();
+    }
+  });
+
+  test('an oversized first frame is rejected without being parsed', async () => {
+    const identity = loadOrCreateLanIdentity();
+    const hub = new WebSocketBridge({ port: 0 });
+    const listener = new LanListener({ hub });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    const client = pinnedClient(listener.listeningPort());
+    try {
+      assert.equal(await onceOpen(client.ws), true);
+      const closed = onceClose(client.ws);
+      client.ws.send(JSON.stringify({ type: 'device:pair', payload: { token: 'x'.repeat(5000) } }));
+      await closed;
+      assert.equal(client.frames.length, 0);
+    } finally {
+      client.ws.terminate();
+      await listener.close();
+    }
+  });
+
+  test('a bridge that never became the hub still delivers to a phone attached through the listener', async () => {
+    rotateBridgeSessionSecret();
+    const identity = loadOrCreateLanIdentity();
+    const bridge = new WebSocketBridge({ port: 0 });
+    bridge.requirePhoneDevice();
+    const listener = new LanListener({ hub: bridge });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    let phone: Awaited<ReturnType<typeof pairOverTls>> | null = null;
+    try {
+      assert.equal(bridge.currentMode, 'disconnected');
+      phone = await pairOverTls(listener.listeningPort());
+      assert.equal(await until(() => bridge.isConnected), true);
+      const answered = answerNext(phone.ws, phone.frames, 'mcp:get-page-snapshot');
+      const result = await bridge.sendAndWait({ type: 'mcp:get-page-snapshot', payload: {} }, { timeout: 2_000 });
+      assert.equal(result.success, true);
+      assert.equal(result.snapshot, 'from-phone');
+      assert.equal((await answered).device, phone.deviceId);
+    } finally {
+      phone?.ws.terminate();
+      await listener.close();
+      bridge.disconnect();
+    }
+  });
+
+  test('a bridge in relay mode delivers to its own phone and not to the hub', async () => {
+    rotateBridgeSessionSecret();
+    const identity = loadOrCreateLanIdentity();
+    const hub = new WebSocketBridge({ port: 0 });
+    await hub.connect();
+    const relay = new WebSocketBridge({ port: hub.listeningPort() });
+    await relay.connect();
+    relay.requirePhoneDevice();
+    const listener = new LanListener({ hub: relay });
+    await listener.start({ host: '127.0.0.1', port: 0, tls: { key: identity.keyPem, cert: identity.certPem } });
+    let phone: Awaited<ReturnType<typeof pairOverTls>> | null = null;
+    try {
+      assert.equal(hub.currentMode, 'hub');
+      assert.equal(relay.currentMode, 'relay');
+      phone = await pairOverTls(listener.listeningPort());
+      assert.equal(await until(() => relay.isConnected), true);
+      assert.equal(hub.hasAuthenticatedDevice(), false);
+      const answered = answerNext(phone.ws, phone.frames, 'mcp:get-page-snapshot');
+      const result = await relay.sendAndWait({ type: 'mcp:get-page-snapshot', payload: {} }, { timeout: 2_000 });
+      assert.equal(result.success, true);
+      assert.equal(result.snapshot, 'from-phone');
+      assert.equal((await answered).device, phone.deviceId);
+    } finally {
+      phone?.ws.terminate();
+      await listener.close();
+      relay.disconnect();
       hub.disconnect();
     }
   });

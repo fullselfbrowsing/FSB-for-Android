@@ -161,7 +161,8 @@ internal class CapabilityController(
             complete(approval.request, failure("foreground_changed"))
             return
         }
-        execute(approval)
+        service.bridge.withSession(approval.request.generation) { execute(approval) }
+            ?: complete(approval.request, failure("device_disconnected"))
     }
 
     private fun execute(approval: Pending) {
@@ -194,6 +195,7 @@ internal class CapabilityController(
         if (resolved.effect == Effect.Send) offeredReply = null
         val dispatched = runCatching(resolved.launch).isSuccess
         val result = if (dispatched) {
+            service.recordManualStep(approval.definition.service, TOOL)
             HandleResult(true, null, mapOf("slug" to approval.definition.slug, "service" to approval.definition.service))
         } else failure(unavailable(approval.definition))
         complete(request, result)
@@ -201,8 +203,9 @@ internal class CapabilityController(
 
     fun disconnect() {
         offeredReply = null
+        val generation = service.bridge.connectionGeneration
         main.post {
-            val approval = pending ?: return@post
+            val approval = pending?.takeIf { it.request.generation == generation } ?: return@post
             if (gate.pendingTool == TOOL) {
                 gate.resolve(false)
             } else {

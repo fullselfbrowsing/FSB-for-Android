@@ -29,6 +29,21 @@ class IndicatorTest {
     }
 
     @Test
+    fun liveOverlayDrawsThroughTheSharedPainter() {
+        val dir = "android/app/src/main/java/com/fullselfbrowsing/phone/indicator"
+        val painter = repoFile("$dir/FeedbackPainter.kt").readText()
+        // The player passes playback time in, so the painter must not read a clock of its own.
+        for (banned in listOf("ff6b35", "SystemClock", "ComposeView", "currentTimeMillis")) {
+            assertFalse(banned, painter.contains(banned))
+        }
+        assertEquals(850L, FeedbackPainter.MARK_MS)
+        val badge = repoFile("$dir/OverlayBadge.kt").readText()
+        assertTrue(badge.contains("FeedbackPainter()"))
+        assertTrue(badge.contains("registerFrameCommitCallback"))
+        assertFalse(badge.contains("PathMeasure"))
+    }
+
+    @Test
     fun revokeDeletesTheSharedSecretAndDoesNotGesture() {
         val dir = Files.createTempDirectory("fsb-kill").toFile()
         val session = File(dir, "fsb-device-session")

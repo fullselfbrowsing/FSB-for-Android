@@ -1,13 +1,15 @@
 import './bridge-test-home.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { getBridgeAuthPath, readBridgeAuthState, rotateBridgeSessionSecret, bindAllowedExtensionOrigin } from '../src/bridge-auth.js';
 import { WebSocketBridge } from '../src/bridge.js';
+import { listLanAddresses, pickLanAddress, resolveLanAddress } from '../src/phone/lan-address.js';
+import { getLanIdentityPath } from '../src/phone/lan-identity.js';
 import { consumePairingToken, issuePairingToken, renderTerminal } from '../src/phone/pair-qr.js';
 
 const NOW = 1_700_000_000_000;
@@ -52,6 +54,34 @@ function onceOpen(ws: WebSocket, ms = 1500): Promise<boolean> {
 
 function authFile(): Record<string, unknown> {
   return JSON.parse(readFileSync(getBridgeAuthPath(), 'utf8')) as Record<string, unknown>;
+}
+
+const FINGERPRINT = 'q'.repeat(43);
+
+function storedTokens(): Array<Record<string, unknown>> {
+  if (!existsSync(getBridgeAuthPath())) return [];
+  return (authFile().pairingTokens as Array<Record<string, unknown>> | undefined) ?? [];
+}
+
+async function runCli(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  const preload = new URL('./bridge-test-home.ts', import.meta.url).href;
+  const child = spawn(process.execPath, ['--import', 'tsx', '--import', preload, 'src/index.ts', ...args], {
+    cwd: dirname(dirname(fileURLToPath(import.meta.url))),
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const code = await new Promise<number>((resolve) => {
+    child.on('close', (status) => resolve(status ?? 1));
+  });
+  return { code, stdout, stderr };
 }
 
 describe('pair qr', { concurrency: false }, () => {
@@ -184,36 +214,177 @@ describe('pair qr', { concurrency: false }, () => {
     }
   });
 
-  test('pair --phone prints a terminal QR and does not reset the chrome slot', async () => {
+  test('a Wi-Fi token carries the purpose, the dial, and the fingerprint, and stores three fields', () => {
+    const dial = 'wss://192.168.1.23:7227';
+    const payload = issuePairingToken({ now: NOW, dial, purpose: 'fsb-device-lan', fp: FINGERPRINT });
+    assert.deepEqual(Object.keys(payload).sort(), ['dial', 'exp', 'fp', 'purpose', 'token', 'v']);
+    assert.equal(payload.purpose, 'fsb-device-lan');
+    assert.equal(payload.dial, dial);
+    assert.equal(payload.fp, FINGERPRINT);
+    assert.equal(payload.exp, NOW + 60000);
+
+    // The state file's validator refuses a token record with any other key.
+    const entry = storedTokens().find((candidate) => candidate.token === payload.token);
+    assert.ok(entry);
+    assert.deepEqual(Object.keys(entry).sort(), ['dial', 'exp', 'token']);
+    assert.equal(entry.dial, dial);
+    assert.equal(readBridgeAuthState()?.pairingTokens?.some((candidate) => candidate.token === payload.token), true);
+
+    const usb = issuePairingToken({ now: NOW, dial: 'ws://127.0.0.1:7225' });
+    assert.equal(Object.prototype.hasOwnProperty.call(usb, 'fp'), false);
+    assert.equal(consumePairingToken({ token: usb.token, now: NOW }).ok, true);
+
+    assert.equal(consumePairingToken({ token: payload.token, now: NOW + 1000 }).ok, true);
+    assert.equal(consumePairingToken({ token: payload.token, now: NOW + 1000 }).ok, false);
+  });
+
+  test('a code that does not fit the window is drawn at half height', async () => {
+    const payload = issuePairingToken({
+      now: NOW,
+      dial: 'wss://192.168.1.23:7227',
+      purpose: 'fsb-device-lan',
+      fp: FINGERPRINT,
+    });
+    const lines = (text: string): number => text.replace(/\n+$/, '').split('\n').length;
+    const full = await renderTerminal(payload);
+    const fitted = await renderTerminal(payload, { rows: 40, columns: 200 });
+    const narrow = await renderTerminal(payload, { rows: 200, columns: 80 });
+    const roomy = await renderTerminal(payload, { rows: 200, columns: 200 });
+    assert.equal(roomy, full);
+    assert.ok(lines(fitted) < lines(full));
+    assert.ok(lines(fitted) + 6 <= 40);
+    assert.equal(narrow, fitted);
+    assert.equal(fitted.includes(payload.token), false);
+    consumePairingToken({ token: payload.token, now: NOW });
+  });
+
+  test('the address for the code is the default route when private, then a physical interface', async () => {
+    const interfaces = () => [
+      { name: 'utun4', address: '10.8.0.2' },
+      { name: 'bridge100', address: '192.168.64.1' },
+      { name: 'en5', address: '169.254.10.20' },
+      { name: 'en0', address: '192.168.1.23' },
+      { name: 'en7', address: '203.0.113.9' },
+    ];
+    const route = (address: string | null) => async () => address;
+
+    assert.equal(await pickLanAddress({ defaultRoute: route('192.168.1.23'), interfaces }), '192.168.1.23');
+    // An address the interface list does not report is still the routing table's answer.
+    assert.equal(await pickLanAddress({ defaultRoute: route('172.20.3.4'), interfaces }), '172.20.3.4');
+    // A public default route falls back to the interface list.
+    assert.equal(await pickLanAddress({ defaultRoute: route('203.0.113.9'), interfaces }), '192.168.1.23');
+    // A full-tunnel VPN owns the default route. Its address is not on the Wi-Fi.
+    assert.equal(await pickLanAddress({ defaultRoute: route('10.8.0.2'), interfaces }), '192.168.1.23');
+    assert.equal(await pickLanAddress({ defaultRoute: route(null), interfaces }), '192.168.1.23');
+    assert.equal(
+      await pickLanAddress({
+        defaultRoute: async () => {
+          throw new Error('no route');
+        },
+        interfaces,
+      }),
+      '192.168.1.23',
+    );
+    assert.deepEqual(
+      await listLanAddresses({ defaultRoute: route(null), interfaces }),
+      ['192.168.1.23', '169.254.10.20'],
+    );
+    assert.equal(
+      await pickLanAddress({
+        defaultRoute: route('8.8.4.4'),
+        interfaces: () => [{ name: 'en0', address: '203.0.113.9' }, { name: 'utun2', address: '10.0.0.2' }],
+      }),
+      null,
+    );
+    assert.equal(await pickLanAddress({ defaultRoute: route(null), interfaces: () => [] }), null);
+  });
+
+  test('virtual adapters are skipped under their Windows names too', async () => {
+    const interfaces = () => [
+      { name: 'vEthernet (WSL)', address: '172.28.16.1' },
+      { name: 'VMware Network Adapter VMnet8', address: '192.168.130.1' },
+      { name: 'VirtualBox Host-Only Network', address: '192.168.56.1' },
+      { name: 'ZeroTier One [abcdef]', address: '10.147.17.5' },
+      { name: 'WireGuard Tunnel', address: '10.9.0.2' },
+      { name: 'Wi-Fi', address: '192.168.1.23' },
+    ];
+    assert.deepEqual(await listLanAddresses({ defaultRoute: async () => null, interfaces }), ['192.168.1.23']);
+    assert.equal(await pickLanAddress({ defaultRoute: async () => '172.28.16.1', interfaces }), '192.168.1.23');
+  });
+
+  test('a token is spent only on a transport that serves its dial', () => {
+    const cable = issuePairingToken({ now: NOW, dial: 'ws://127.0.0.1:7225' });
+    const wifi = issuePairingToken({ now: NOW, dial: 'wss://192.168.1.23:7227', purpose: 'fsb-device-lan', fp: FINGERPRINT });
+    const overWifi = (dial: string): boolean => dial.startsWith('wss://');
+    // Refused, and left for the cable it was issued for.
+    assert.equal(consumePairingToken({ token: cable.token, now: NOW, acceptDial: overWifi }).ok, false);
+    assert.equal(storedTokens().some((entry) => entry.token === cable.token), true);
+    assert.equal(consumePairingToken({ token: cable.token, now: NOW }).ok, true);
+    assert.equal(consumePairingToken({ token: wifi.token, now: NOW, acceptDial: overWifi }).ok, true);
+    assert.equal(consumePairingToken({ token: wifi.token, now: NOW, acceptDial: overWifi }).ok, false);
+  });
+
+  test('a caller-supplied host must be a private IPv4 address', async () => {
+    const sources = { defaultRoute: async () => '192.168.1.23', interfaces: () => [] };
+    assert.deepEqual(await resolveLanAddress(undefined, sources), { ok: true, address: '192.168.1.23' });
+    assert.deepEqual(await resolveLanAddress('10.0.0.7', sources), { ok: true, address: '10.0.0.7' });
+    for (const host of ['8.8.8.8', 'example.com', '192.168.1.23:7227', '127.0.0.1', '::1', '', true] as const) {
+      assert.deepEqual(await resolveLanAddress(host, sources), { ok: false, reason: 'host-not-private' });
+    }
+    assert.deepEqual(
+      await resolveLanAddress(undefined, { defaultRoute: async () => null, interfaces: () => [] }),
+      { ok: false, reason: 'no-address' },
+    );
+  });
+
+  test('pair --phone --host with a public address exits 1 and writes nothing', async () => {
+    const before = storedTokens().length;
+    for (const args of [['--host', '8.8.8.8'], ['--host', 'example.com'], ['--host']]) {
+      const { code, stdout, stderr } = await runCli(['pair', '--phone', ...args]);
+      assert.equal(code, 1);
+      assert.equal(stdout, '');
+      assert.match(stderr, /--host must be this computer's private IPv4 address/);
+    }
+    assert.equal(storedTokens().length, before);
+    assert.equal(existsSync(getLanIdentityPath()), false);
+  });
+
+  test('pair --phone --host prints a Wi-Fi code for that address and creates the identity file', async () => {
+    const before = storedTokens().map((entry) => entry.token);
+    const { code, stdout, stderr } = await runCli(['pair', '--phone', '--host', '192.168.1.23']);
+    assert.equal(code, 0);
+    assert.match(stdout, /FSB device pairing over Wi-Fi\. This code expires in 60 seconds and works once\./);
+    assert.match(stdout, /This computer: 192\.168\.1\.23, port 7227\./);
+    assert.match(stdout, /same Wi-Fi network/);
+    const issued = storedTokens().filter((entry) => !before.includes(entry.token));
+    assert.equal(issued.length, 1);
+    assert.equal(issued[0].dial, 'wss://192.168.1.23:7227');
+    assert.deepEqual(Object.keys(issued[0]).sort(), ['dial', 'exp', 'token']);
+    assert.equal(stdout.includes(String(issued[0].token)), false);
+    assert.equal(stderr.includes(String(issued[0].token)), false);
+    assert.equal(statSync(getLanIdentityPath()).mode & 0o777, 0o600);
+    const identity = readFileSync(getLanIdentityPath(), 'utf8');
+    assert.equal(stdout.includes('PRIVATE KEY'), false);
+    assert.equal(identity.includes('PRIVATE KEY'), true);
+  });
+
+  test('pair --phone --usb prints a terminal QR and does not reset the chrome slot', async () => {
     rotateBridgeSessionSecret();
     bindAllowedExtensionOrigin(CHROME_ORIGIN);
     const before = readBridgeAuthState();
-    const preload = new URL('./bridge-test-home.ts', import.meta.url).href;
-    const child = spawn(process.execPath, ['--import', 'tsx', '--import', preload, 'src/index.ts', 'pair', '--phone'], {
-      cwd: dirname(dirname(fileURLToPath(import.meta.url))),
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk;
-    });
-    const code = await new Promise<number>((resolve) => {
-      child.on('close', (status) => resolve(status ?? 1));
-    });
+    const { code, stdout, stderr } = await runCli(['pair', '--phone', '--usb']);
     assert.equal(code, 0);
+    assert.match(stdout, /FSB device pairing over USB\. This code expires in 60 seconds and works once\./);
+    assert.equal(stdout.includes('7227'), false);
     assert.equal(stdout.toLowerCase().includes('adb pair'), false);
     assert.equal(stdout.toLowerCase().includes('wireless debugging'), false);
     assert.equal(stderr.toLowerCase().includes('adb pair'), false);
     assert.equal(stderr.toLowerCase().includes('wireless debugging'), false);
     assert.equal(readBridgeAuthState()?.allowedExtensionOrigin, before?.allowedExtensionOrigin);
     const stored = authFile();
-    const tokens = stored.pairingTokens as Array<{ token: string }>;
+    const tokens = stored.pairingTokens as Array<{ token: string; dial: string }>;
     assert.equal(tokens.length > 0, true);
+    assert.equal(tokens.some((entry) => entry.dial === 'ws://127.0.0.1:7225'), true);
     for (const entry of tokens) {
       assert.equal(stdout.includes(entry.token), false);
       assert.equal(stderr.includes(entry.token), false);

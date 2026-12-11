@@ -53,6 +53,17 @@ describe('phone surface', { concurrency: false }, () => {
     assert.equal(PHONE_PROMPT_TEXT.includes('get_task_status'), false);
   });
 
+  test('a phone has no session replay tools', () => {
+    const phone = new Set(registeredNames(true));
+    const browser = new Set(registeredNames(false));
+    for (const name of ['replay_session', 'get_session_replay']) {
+      assert.equal(phone.has(name), false, name);
+      assert.equal(PHONE_ALLOWLIST.includes(name as (typeof PHONE_ALLOWLIST)[number]), false, name);
+      assert.deepEqual(phoneDispatch(name), { success: false, errorCode: 'TOOL_ABSENT' });
+      assert.equal(browser.has(name), true, name);
+    }
+  });
+
   test('disconnected phone wording keeps the typed code and does not say content script', () => {
     const wording = phoneDisconnectedWording('extension_not_connected');
     assert.equal(wording.code, 'extension_not_connected');
@@ -108,14 +119,11 @@ describe('phone surface', { concurrency: false }, () => {
         type: 'mcp:capabilities-invoke',
         payload: { slug: 'android.settings.wifi', params: {} },
       });
-      const replay = listed.find((tool) => tool.name === 'replay_session');
-      assert.ok(replay);
-      assert.deepEqual(Object.keys(replay.inputSchema.properties ?? {}), ['sessionId']);
-      await client.callTool({
-        name: 'replay_session',
-        arguments: { sessionId: id, confirmed: true, steps: [] },
-      });
-      assert.deepEqual(requests.at(-1), { type: 'mcp:replay-session', payload: { sessionId: id } });
+      for (const name of ['list_sessions', 'get_session_detail', 'get_logs']) {
+        assert.ok(listed.some((tool) => tool.name === name), name);
+      }
+      await client.callTool({ name: 'get_session_detail', arguments: { sessionId: id } });
+      assert.deepEqual(requests.at(-1), { type: 'mcp:get-session', payload: { sessionId: id } });
     } finally {
       await client.close();
       await server.close();

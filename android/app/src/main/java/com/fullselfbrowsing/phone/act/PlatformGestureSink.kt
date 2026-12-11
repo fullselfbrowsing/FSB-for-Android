@@ -16,6 +16,7 @@ import com.fullselfbrowsing.phone.safety.NoGoList
 class PlatformGestureSink(
     private val service: AccessibilityService,
 ) : GestureSink {
+    var feedback: (android.graphics.Rect?, Int, Int, Boolean) -> Unit = { _, _, _, _ -> }
     var performOn: (String?, (AccessibilityNodeInfo) -> Boolean) -> Boolean = { _, _ -> false }
     var boundsOf: (String) -> android.graphics.Rect? = { null }
     var surfaceProtected: () -> Boolean = { false }
@@ -49,7 +50,12 @@ class PlatformGestureSink(
 
     override fun click() {
         didPerform = performOn(armedRef) { node ->
-            node.performAction(AccessibilityNodeInfo.ACTION_CLICK) || tap(node)
+            val hit = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (hit) {
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                feedback(bounds, bounds.centerX(), bounds.centerY(), true)
+            }
+            hit || tap(node)
         }
     }
 
@@ -73,7 +79,12 @@ class PlatformGestureSink(
         didPerform = performOn(armedRef) { node ->
             val args = Bundle()
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args).also { changed ->
+                if (changed) {
+                    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                    feedback(bounds, bounds.centerX(), bounds.centerY(), false)
+                }
+            }
         }
         return didPerform
     }
@@ -289,7 +300,9 @@ class PlatformGestureSink(
         val path = Path()
         path.moveTo(x.toFloat(), y.toFloat())
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
-        return dispatch(GestureDescription.Builder().addStroke(stroke).build(), 1, durationMs)
+        return dispatch(GestureDescription.Builder().addStroke(stroke).build(), 1, durationMs).also { hit ->
+            if (hit) feedback(armedRef?.let(boundsOf), x, y, true)
+        }
     }
 
     private fun dragBetween(startX: Int, startY: Int, endX: Int, endY: Int): Boolean {

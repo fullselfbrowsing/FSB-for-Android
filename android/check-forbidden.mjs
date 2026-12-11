@@ -15,6 +15,8 @@ const needles = [
   'data' + 'Sync',
   'android' + ':' + 'process',
   'FLAG_' + 'REQUEST_' + 'FILTER_' + 'KEY_' + 'EVENTS',
+  // Screen recording asks the person for consent every time. Session stills must never need that.
+  'Media' + 'Projection',
 ];
 
 function walk(dir, files = []) {

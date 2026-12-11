@@ -48,7 +48,7 @@ class VaultSafetyTest {
         client.privateSurfaceVisible = { protected }
         client.phoneToolHandler = { HandleResult(false, "vault_empty") }
         client.snapshotProvider = { error("snapshot taken during private approval") }
-        client.actionHandler = { error("action crossed private approval") }
+        client.actionHandler = { _, _ -> error("action crossed private approval") }
         for (type in listOf("mcp:get-page-snapshot", "mcp:capture-screenshot", "mcp:execute-action", "mcp:list-credentials")) {
             assertEquals("confirmation_pending", client.handle(message(type)).errorCode)
         }

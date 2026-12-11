@@ -1,9 +1,51 @@
+import './bridge-test-home.js';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { installPhone, installPhoneHelp } from '../src/phone/install-phone.js';
+import { readBridgeAuthState } from '../src/bridge-auth.js';
+import { installPhone, installPhoneHelp, type InstallPhoneInput } from '../src/phone/install-phone.js';
+import { getLanIdentityPath } from '../src/phone/lan-identity.js';
+import type { PairingPayload } from '../src/phone/pair-qr.js';
+
+const FINGERPRINT = 'q'.repeat(43);
+
+/** Runs the installer against one listed device and records what it did. */
+async function install(serial: string, input: InstallPhoneInput = {}): Promise<{
+  code: number;
+  calls: string[][];
+  payloads: PairingPayload[];
+  out: string;
+  err: string;
+}> {
+  const calls: string[][] = [];
+  const payloads: PairingPayload[] = [];
+  let out = '';
+  let err = '';
+  const code = await installPhone({
+    adb: async (args) => {
+      calls.push(args);
+      return `List of devices attached\n${serial}\tdevice\n`;
+    },
+    render: async (payload) => {
+      payloads.push(payload);
+      return 'QR\n';
+    },
+    identity: () => ({ fingerprint: FINGERPRINT }),
+    lanAddress: () => '192.168.1.23',
+    probe: async () => true,
+    stdout: (chunk) => { out += chunk; },
+    stderr: (chunk) => { err += chunk; },
+    ...input,
+  });
+  return { code, calls, payloads, out, err };
+}
+
+function reversed(calls: string[][], serial: string): boolean {
+  return calls.some((args) => args.join(' ') === `-s ${serial} reverse tcp:7225 tcp:7225`);
+}
 
 describe('install --phone', () => {
   test('zero devices writes a gap and exits 0', async () => {
@@ -89,8 +131,102 @@ describe('install --phone', () => {
     assert.equal(nativeHost, 0);
   });
 
-  test('help does not say ADB skips Restricted Settings', () => {
+  test('a connected phone gets a Wi-Fi code with the address and the fingerprint', async () => {
+    const { code, calls, payloads, out, err } = await install('R5CT123');
+    assert.equal(code, 0);
+    assert.equal(payloads.length, 1);
+    assert.deepEqual(Object.keys(payloads[0]).sort(), ['dial', 'exp', 'fp', 'purpose', 'token', 'v']);
+    assert.equal(payloads[0].purpose, 'fsb-device-lan');
+    assert.equal(payloads[0].dial, 'wss://192.168.1.23:7227');
+    assert.equal(payloads[0].fp, FINGERPRINT);
+    // The cable path stays set up, so --usb or a later pair --phone --usb still works.
+    assert.equal(reversed(calls, 'R5CT123'), true);
+    assert.equal(calls.findIndex((args) => args.includes('install')) < calls.findIndex((args) => args.includes('reverse')), true);
+    assert.match(out, /FSB device pairing over Wi-Fi\. This code expires in 60 seconds and works once\. purpose fsb-device-lan/);
+    assert.match(out, /This computer: 192\.168\.1\.23, port 7227\./);
+    assert.match(out, /same Wi-Fi network/);
+    assert.match(out, /cable can be unplugged once the phone shows it is paired/);
+    assert.equal(out.includes('Nothing is listening'), false);
+    assert.equal(out.includes('Restricted Settings'), true);
+    assert.equal(out.includes(payloads[0].token), false);
+    assert.equal(err.includes(payloads[0].token), false);
+    // The stored token keeps its three fields, so an older server still reads the state file.
+    const stored = readBridgeAuthState()?.pairingTokens?.find((entry) => entry.token === payloads[0].token);
+    assert.deepEqual(Object.keys(stored ?? {}).sort(), ['dial', 'exp', 'token']);
+  });
+
+  test('--host picks the address and a stopped listener is called out', async () => {
+    const { code, payloads, out } = await install('R5CT123', {
+      host: '10.0.0.7',
+      lanAddress: () => {
+        throw new Error('the address is not looked up when --host is given');
+      },
+      probe: async () => false,
+    });
+    assert.equal(code, 0);
+    assert.equal(payloads[0].dial, 'wss://10.0.0.7:7227');
+    assert.match(out, /Nothing is listening on port 7227\. Start the MCP server with --phone before scanning\./);
+  });
+
+  test('--usb and an emulator get the cable code', async () => {
+    for (const [serial, input] of [
+      ['R5CT123', { usb: true }],
+      ['emulator-5554', {}],
+      ['emulator-5556', { host: '192.168.1.23' }],
+    ] as Array<[string, InstallPhoneInput]>) {
+      const { code, calls, payloads, out } = await install(serial, input);
+      assert.equal(code, 0);
+      assert.equal(payloads[0].purpose, 'fsb-device-pair');
+      assert.equal(payloads[0].dial, 'ws://127.0.0.1:7225');
+      assert.equal(Object.prototype.hasOwnProperty.call(payloads[0], 'fp'), false);
+      assert.equal(reversed(calls, serial), true);
+      assert.match(out, /FSB device pairing\. This code expires in 60 seconds and works once\. purpose fsb-device-pair/);
+      assert.equal(out.includes('7227'), false);
+      assert.equal(out.includes('Wi-Fi'), false);
+    }
+  });
+
+  test('no private address falls back to the cable code and says so', async () => {
+    const { code, calls, payloads, out } = await install('R5CT123', { lanAddress: async () => null });
+    assert.equal(code, 0);
+    assert.equal(payloads[0].purpose, 'fsb-device-pair');
+    assert.equal(payloads[0].dial, 'ws://127.0.0.1:7225');
+    assert.equal(reversed(calls, 'R5CT123'), true);
+    assert.match(out, /No private Wi-Fi address was found on this computer\. This is the cable code/);
+  });
+
+  test('an unreadable identity file falls back to the cable code and says so', async () => {
+    const { code, payloads, out } = await install('R5CT123', {
+      identity: () => {
+        throw new Error('LAN identity file is unavailable');
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(payloads[0].dial, 'ws://127.0.0.1:7225');
+    assert.match(out, /identity file under ~\/\.fsb could not be read or created\. This is the cable code/);
+  });
+
+  test('a public --host exits 2 before adb is called', async () => {
+    const before = readBridgeAuthState()?.pairingTokens?.length ?? 0;
+    for (const host of ['8.8.8.8', 'example.com', '127.0.0.1', true] as const) {
+      const { code, calls, payloads, err } = await install('R5CT123', { host });
+      assert.equal(code, 2);
+      assert.deepEqual(calls, []);
+      assert.equal(payloads.length, 0);
+      assert.match(err, /--host must be this computer's private IPv4 address/);
+    }
+    assert.equal(readBridgeAuthState()?.pairingTokens?.length ?? 0, before);
+  });
+
+  test('injected identities leave no identity file behind', () => {
+    assert.equal(existsSync(getLanIdentityPath()), false);
+  });
+
+  test('help names the Wi-Fi default and does not say ADB skips Restricted Settings', () => {
     const help = installPhoneHelp();
+    assert.equal(help.includes('--usb'), true);
+    assert.equal(help.includes('--host'), true);
+    assert.equal(help.includes('Wi-Fi code'), true);
     assert.equal(help.includes('ADB skips Restricted Settings'), false);
     assert.equal(help.toLowerCase().includes('adb pair'), false);
     assert.equal(help.toLowerCase().includes('wireless debugging'), false);

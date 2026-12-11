@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    allowBackup="false" stops cloud backup, but on Android 12 and later some manufacturers still copy app
+    files during a phone-to-phone transfer. Session recordings are pictures of the person's screen and stay
+    on this phone, so they are excluded from both.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="recordings" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="recordings" />
+    </device-transfer>
+</data-extraction-rules>

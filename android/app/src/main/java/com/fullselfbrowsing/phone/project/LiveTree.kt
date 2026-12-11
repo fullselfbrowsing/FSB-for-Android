@@ -16,30 +16,6 @@ class LiveTree(
     private val service: AccessibilityService,
     private val refs: RefTable,
 ) {
-    internal fun replayClick(
-        app: String,
-        window: Int,
-        resourceId: String,
-        allow: (MaskNode) -> Boolean,
-    ): Boolean = withRoots { root, windowId, windowType ->
-        if (windowId != window || windowType != AccessibilityWindowInfo.TYPE_APPLICATION) return@withRoots false
-        val matches = root.findAccessibilityNodeInfosByViewId(resourceId)
-        try {
-            val node = matches.singleOrNull() ?: return@withRoots false
-            if (node.packageName?.toString() != app || !node.isVisibleToUser || !node.isEnabled ||
-                !node.isClickable || node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
-            ) return@withRoots false
-            val label = MaskNode(
-                text = node.text?.toString().orEmpty(),
-                hint = node.hintText?.toString().orEmpty(),
-                contentDescription = node.contentDescription?.toString().orEmpty(),
-            )
-            allow(label) && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        } finally {
-            matches.forEach { if (it !== root) it.recycle() }
-        }
-    }
-
     internal fun vaultField(ref: String, app: String, window: Int, field: VaultField, value: String? = null): Boolean {
         val key = refs.keyFor(ref) ?: return false
         return withRoots { root, windowId, windowType ->

@@ -8,6 +8,16 @@ import org.junit.Test
 import java.io.File
 
 class ProjectorTest {
+    @Test fun captureBudgetLimitsBothBroadAndDeepTrees() {
+        val broad = WindowMapper.CaptureBudget()
+        assertTrue(broad.includeRoot("com.example.notes", 1))
+        repeat(MAX_SCREEN_NODES - 1) { broad.visit(1) }
+        assertFalse(broad.includeRoot("com.android.permissioncontroller", 1))
+        assertFalse(broad.includeRoot("com.example.overlay", android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY))
+        org.junit.Assert.assertThrows(WindowMapper.CaptureLimit::class.java) { broad.visit(1) }
+        org.junit.Assert.assertThrows(WindowMapper.CaptureLimit::class.java) { WindowMapper.CaptureBudget().visit(129) }
+    }
+
     @Test
     fun viewsFixtureMatchesGrammarAndMasksSecrets() {
         val fixture = FixtureLoader.load(repoFile("spike/fixtures/views.json"))

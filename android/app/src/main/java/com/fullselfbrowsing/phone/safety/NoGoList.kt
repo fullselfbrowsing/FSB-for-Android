@@ -1,7 +1,9 @@
 package com.fullselfbrowsing.phone.safety
 
 object NoGoList {
-    private val exact = setOf(
+    internal val nameFragments = listOf("bank", "wallet", "payment")
+    internal val systemSuffixes = listOf("permissioncontroller", "packageinstaller")
+    internal val exact = setOf(
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
         "com.android.packageinstaller",
@@ -21,8 +23,6 @@ object NoGoList {
     fun refuses(packageName: String): Boolean {
         if (packageName in exact) return true
         val lower = packageName.lowercase()
-        if (lower.endsWith("permissioncontroller") || lower.endsWith("packageinstaller")) return true
-        if (lower.contains("bank") || lower.contains("wallet") || lower.contains("payment")) return true
-        return false
+        return systemSuffixes.any(lower::endsWith) || nameFragments.any(lower::contains)
     }
 }
