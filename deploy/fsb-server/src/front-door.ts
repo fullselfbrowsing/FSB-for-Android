@@ -39,7 +39,7 @@ export function buildRelayServer(): McpServer {
         title: tool.title,
         ...(tool.readOnly ? { readOnlyHint: true } : { destructiveHint: true }),
       },
-      inputSchema: z.looseObject({}),
+      inputSchema: tool.inputSchema ? z.fromJSONSchema(tool.inputSchema) : z.looseObject({}),
     }, async (args) => {
       const handle = relayCall.getStore()?.handle ?? randomUUID();
       const input = { ...((args ?? {}) as Record<string, unknown>) };

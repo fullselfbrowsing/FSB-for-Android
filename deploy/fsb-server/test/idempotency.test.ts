@@ -128,6 +128,29 @@ describe('invocation idempotency', { concurrency: false }, () => {
       await harness.close();
     }
   });
+
+  test('remote vault fill sends only opaque IDs and refs on the device socket', async () => {
+    const harness = await startHarness();
+    try {
+      const phone = await answeringPhone(harness);
+      const token = await accessToken(harness);
+      const id = '4881612a-a2f0-4c82-8cdf-3b0c2ff7e232';
+      const call = await modernToolCall(harness, token, {
+        name: 'fill_credential',
+        arguments: { credential_id: id, ref: 'e4', password: 'test-marker', otp: '567891', confirmed: true },
+        id: 117,
+      });
+      assert.equal(call.status, 200);
+      assert.equal(JSON.parse(toolResult(await call.text())).success, true);
+      assert.equal(phone.frames.length, 1);
+      const frame = JSON.parse(phone.frames[0]);
+      assert.equal(frame.type, 'mcp:fill-credential');
+      assert.deepEqual(frame.payload, { credential_id: id, ref: 'e4' });
+      phone.socket.close();
+    } finally {
+      await harness.close();
+    }
+  });
 });
 
 function toolResult(body: string): string {

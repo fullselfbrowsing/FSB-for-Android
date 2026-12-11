@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeRefSelector } from '../phone/ref-selector.ts';
+import { PHONE_TOOLS, phoneToolRequest } from '../phone/parity-tools.js';
 import { PARAM_TRANSFORMS, TOOL_REGISTRY } from '../tools/schema-bridge.ts';
 import { currentBindingId, dispatchFrame, type DeviceResult } from './device-hub.ts';
 import { inflightCall, invocationKey, recall, remember, trackInflight } from './idempotency.ts';
@@ -34,6 +35,7 @@ async function send(bindingId: string, name: string, args: Record<string, unknow
     return { success: false, errorCode: 'device_disconnected', mayHaveExecuted: false };
   }
   const frame = frameFor(name, args);
+  if (!frame) return { success: false, errorCode: 'invalid_arguments', mayHaveExecuted: false };
   const result = await dispatchFrame({
     bindingId,
     id: randomUUID(),
@@ -60,7 +62,9 @@ async function send(bindingId: string, name: string, args: Record<string, unknow
 
 const taskTools = new Set(['complete_task', 'partial_task', 'fail_task']);
 
-function frameFor(name: string, args: Record<string, unknown>): { type: string; payload: Record<string, unknown> } {
+function frameFor(name: string, args: Record<string, unknown>): { type: string; payload: Record<string, unknown> } | undefined {
+  const phoneTool = PHONE_TOOLS.find((tool) => tool.name === name);
+  if (phoneTool) return phoneToolRequest(phoneTool, args);
   const cleaned = { ...args };
   delete cleaned.mcpReq;
   delete cleaned.http;

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PHONE_ALLOWLIST } from '../phone/tool-surface.js';
+import { PHONE_TOOLS, type PhoneTool } from '../phone/parity-tools.js';
 import { currentBindingId, notifyDevice } from './device-hub.js';
 import { dispatchTool } from './dispatch.js';
 import { invocationKey, recall, remember } from './idempotency.js';
@@ -25,6 +26,7 @@ export type RemoteTool = {
   title: string;
   description: string;
   readOnly: boolean;
+  inputSchema?: PhoneTool['inputSchema'];
   call: (args: Record<string, unknown>, invocationHandle: string) => Promise<Record<string, unknown>>;
 };
 
@@ -73,12 +75,14 @@ export function statusRemoteTask(handle: unknown): Record<string, unknown> {
 
 export function registerRemoteLongAction(register: (tool: RemoteTool) => void): void {
   for (const name of PHONE_ALLOWLIST) {
-    const readOnly = reads.has(name);
+    const phoneTool = PHONE_TOOLS.find((tool) => tool.name === name);
+    const readOnly = phoneTool?.readOnly ?? reads.has(name);
     register({
       name,
       title: titleFor(name),
-      description: described(name, `Run ${name} on the connected phone.`),
+      description: described(name, phoneTool?.description ?? `Run ${name} on the connected phone.`),
       readOnly,
+      inputSchema: phoneTool?.inputSchema,
       call: async (args, handle) => dispatchTool(name, args, handle) as Promise<Record<string, unknown>>,
     });
   }

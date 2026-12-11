@@ -1,4 +1,5 @@
 import { phoneDisconnectedWording } from './wording.js';
+import { PHONE_TOOLS } from './parity-tools.js';
 
 export const HIDDEN_PHONE_TOOLS = [
   'hover',
@@ -21,10 +22,6 @@ export const LATER_PHONE_TOOLS = [
   'stop_trigger',
   'get_trigger_status',
   'list_triggers',
-  'list_credentials',
-  'fill_credential',
-  'list_payment_methods',
-  'use_payment_method',
   'get_site_guide',
   'get_site_guides',
   'search_memory',
@@ -80,6 +77,7 @@ export const PHONE_ALLOWLIST = [
   'close_tab',
   'get_dom_snapshot',
   'capture_screenshot',
+  ...PHONE_TOOLS.map((tool) => tool.name),
 ] as const;
 
 const hidden = new Set<string>(HIDDEN_PHONE_TOOLS);

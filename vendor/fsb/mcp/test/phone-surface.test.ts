@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { WebSocketBridge } from '../src/bridge.js';
 import { createRuntime } from '../src/runtime.js';
 import {
   HIDDEN_PHONE_TOOLS,
@@ -55,5 +58,41 @@ describe('phone surface', { concurrency: false }, () => {
     assert.equal(wording.code, 'extension_not_connected');
     assert.equal(wording.text.toLowerCase().includes('content script'), false);
     assert.equal(wording.text.toLowerCase().includes('phone socket is not connected'), true);
+  });
+
+  test('nearby vault exposes only the opaque arguments and preserves device refusals', async () => {
+    const bridge = new WebSocketBridge();
+    const requests: unknown[] = [];
+    Object.defineProperty(bridge, 'isConnected', { value: true });
+    bridge.sendAndWait = async (request) => {
+      requests.push(request);
+      return { success: false, errorCode: 'vault_not_unlocked', status: 'not unlocked' };
+    };
+    const { server } = createRuntime({ phone: true, bridge });
+    const client = new Client({ name: 'phone-vault-test', version: '1' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const listed = (await client.listTools()).tools;
+      const fill = listed.find((tool) => tool.name === 'fill_credential');
+      assert.ok(fill);
+      assert.deepEqual(Object.keys(fill.inputSchema.properties ?? {}).sort(), ['credential_id', 'ref', 'username_ref']);
+      const id = '4881612a-a2f0-4c82-8cdf-3b0c2ff7e232';
+      const result = await client.callTool({
+        name: 'fill_credential',
+        arguments: { credential_id: id, ref: 'e4', password: 'test-marker', otp: '567891' },
+      });
+      assert.deepEqual(requests, [{ type: 'mcp:fill-credential', payload: { credential_id: id, ref: 'e4' } }]);
+      assert.equal(result.isError, true);
+      assert.match(JSON.stringify(result.content), /vault_not_unlocked/);
+      const extensionArgs = (createRuntime().server as unknown as {
+        _registeredTools: Record<string, { inputSchema: { shape: object } }>;
+      })._registeredTools.fill_credential.inputSchema.shape;
+      assert.deepEqual(Object.keys(extensionArgs), ['domain', 'tab_id']);
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 });

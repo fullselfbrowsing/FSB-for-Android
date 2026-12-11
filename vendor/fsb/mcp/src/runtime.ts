@@ -19,6 +19,7 @@ import { isPhoneAdvertised, isRemoteAdvertised } from './phone/tool-surface.js';
 import { registerRemoteLongAction } from './relay/long-action.js';
 import { registerBackTool } from './phone/back-tool.js';
 import { setPhoneWording } from './phone/wording.js';
+import { PHONE_TOOLS, registerPhoneTools } from './phone/parity-tools.js';
 
 export type FSBRuntime = {
   server: McpServer;
@@ -65,10 +66,11 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   registerReadOnlyTools(server, bridge, queue, agentScope);
   registerScreenshotTools(server, bridge, queue, agentScope);
   registerObservabilityTools(server, bridge, queue, agentScope);
-  registerVaultTools(server, bridge, queue, agentScope);
+  if (options.phone !== true) registerVaultTools(server, bridge, queue, agentScope);
   registerCapabilityTools(server, bridge, queue, agentScope);
   if (options.phone === true && options.remote === true) {
     registerRemoteLongAction((tool) => {
+      if (PHONE_TOOLS.some(({ name }) => name === tool.name)) return;
       server.tool(tool.name, tool.description, async (args: Record<string, unknown>) => {
         const result = await tool.call(args, `${tool.name}-${Date.now()}`);
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
@@ -77,6 +79,7 @@ export function createRuntime(options: RuntimeOptions = {}): FSBRuntime {
   } else {
     registerAutopilotTools(server, bridge, queue, agentScope);
   }
+  if (options.phone === true) registerPhoneTools(server, bridge, queue);
   registerResources(server, bridge);
   if (options.phone === true) registerPhonePrompts(server);
   else registerPrompts(server);
