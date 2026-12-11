@@ -18,9 +18,9 @@ Granularity is standard. Mode is mvp. Execution is sequential and YOLO: log a mi
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
 - [x] **Phase 1: Measurement spike** - Measure tokens, fidelity, latency, and ref stability; the spike is not the product (completed 2026-12-02)
-- [x] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only (completed 2026-12-02)
+- [ ] **Phase 2: Hub seam** - Vendor the server and accept an authenticated device socket on loopback only (open after integration audit)
 - [x] **Phase 3: Nearby phone** - Drive a nearby phone over stdio with the safety rails in this release (completed 2026-12-02)
-- [x] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying (completed 2026-12-02)
+- [ ] **Phase 4: Remote phone** - Run the same task through existing fsb-server without deploying (open after integration audit)
 - [x] **Phase 5: Vault, triggers, memory** - Keystore vault, live-observe triggers, and package-keyed memory (completed 2026-12-11)
 - [x] **Phase 6: Capabilities, replay, classifier** - Intents, signed replay, and a classifier that can unbind (completed 2026-12-11)
 - [x] **Phase 7: Distribution record** - Signed APK, ADB as the documented default, Play left as a written decision (completed 2026-12-11)
@@ -155,9 +155,15 @@ This is the safety-rail release. TOOL-A16, TOOL-A17, and TOOL-A18 are mapped to 
   4. OAuth tokens not issued for this server are rejected, sessions are not authentication, and the phone's device credential is not the client's MCP access token.
   5. The manifest forbids dataSync; if a phone or Fly credential is absent the gap is logged, and this run does not fly deploy.
 
-**Plans:** 6/6 plans complete
+**Plans:** 7/7 plans complete
 
 - [x] 04-01-PLAN.md
+- [x] 04-02-PLAN.md
+- [x] 04-03-PLAN.md
+- [x] 04-04-PLAN.md
+- [x] 04-05-PLAN.md
+- [x] 04-06-PLAN.md
+- [x] 04-07-PLAN.md
 - [x] 04-02-PLAN.md
 - [x] 04-03-PLAN.md
 - [x] 04-04-PLAN.md
@@ -198,6 +204,7 @@ TS-CONSENT stays mapped to Phase 3. This phase names the remote agent on that sa
 - [x] 05-02-PLAN.md
 - [x] 05-02-PLAN.md
 - [x] 05-02-PLAN.md
+- [x] 05-02-PLAN.md
 **UI hint**: yes
 **Research:** skip — Keystore plus BiometricPrompt, and the existing condition engine. Planning picks the dozen guide packages. Do not drop that row.
 
@@ -222,6 +229,7 @@ RD-DESIGN stays mapped to Phase 3. Vault surfaces use those tokens. This phase d
 - [x] 06-01-PLAN.md
 - [x] 06-02-PLAN.md
 - [x] 06-02-PLAN.md
+- [x] 06-02-PLAN.md
 **UI hint**: yes
 **Research:** yes — classifier model, threshold, and dataset. Capability descriptors are specified enough that research stays on the classifier.
 
@@ -241,9 +249,10 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
   4. The limited-distribution device cap is re-read from the official FAQ at planning time and is not hardcoded as 20, and the Play-SKU text is a decision record with no scripted-SKU code and no isAccessibilityTool.
   5. If the verified-developer account cannot be created, that gap is logged and the signed APK still exists; the Phase 2 repo-boundary check still passes.
 
-**Plans:** 1/1 plans complete
+**Plans:** 2/2 plans complete
 
 - [x] 07-01-PLAN.md
+- [x] 07-02-PLAN.md
 **Research:** skip — documentation and a FAQ re-check at planning time. Not a Play phase.
 
 ## Coverage
@@ -253,14 +262,18 @@ RD-DESIGN stays mapped to Phase 3. The approval card uses those tokens. This pha
 | Phase | Count | Closes |
 |-------|------:|--------|
 | 1. Measurement spike | 1/1 | Complete | 2026-12-02 |
-| 2. Hub seam | 3/3 | Complete | 2026-12-02 |
-| 3. Nearby phone | 9/9 | Complete | 2026-12-02 |
-| 4. Remote phone | 6/6 | Complete | 2026-12-02 |
+| 2. Hub seam | 3/3 | Audit gaps | - |
+| 3. Nearby phone | 10/10 | Complete | 2026-12-02 |
+| 4. Remote phone | 7/7 | Audit gaps | - |
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
-| 7. Distribution record | 1/1 | Complete | 2026-12-11 |
+| 7. Distribution record | 2/2 | Complete | 2026-12-11 |
 
 Split work, not a second mapping: TS-REPO closes in Phase 2 and is re-checked in Phase 1 and Phase 7. The server half of TS-QR and TS-NEARBY is proven in Phase 2; those IDs close in Phase 3. TOOL-A16, TOOL-A17, and TOOL-A18 close in Phase 4 and stay unadvertised in Phase 3. RD-DESIGN closes in Phase 3; later surfaces reuse those tokens.
+
+### Open integration gaps
+
+The GSD integration audit reopened Phase 2 for the cable-free LAN entry point and Phase 4 for provider-backed tasks and FCM wiring. The ADB release candidate and the Phase 5–7 features are complete within the recorded device and account limits. [Milestone audit](v1.0-MILESTONE-AUDIT.md)
 
 ## Progress
 
@@ -270,9 +283,9 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Measurement spike | 1/1 | Complete | 2026-12-02 |
-| 2. Hub seam | 3/3 | Complete | 2026-12-02 |
-| 3. Nearby phone | 9/9 | Complete | 2026-12-02 |
-| 4. Remote phone | 6/6 | Complete | 2026-12-02 |
+| 2. Hub seam | 3/3 | Audit gaps | - |
+| 3. Nearby phone | 10/10 | Complete | 2026-12-02 |
+| 4. Remote phone | 7/7 | Audit gaps | - |
 | 5. Vault, triggers, memory | 2/2 | Complete | 2026-12-11 |
 | 6. Capabilities, replay, classifier | 2/2 | Complete | 2026-12-11 |
-| 7. Distribution record | 1/1 | Complete | 2026-12-11 |
+| 7. Distribution record | 2/2 | Complete | 2026-12-11 |

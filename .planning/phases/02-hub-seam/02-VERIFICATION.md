@@ -8,6 +8,8 @@ overrides_applied: 0
 
 # Phase 2: Hub seam Verification Report
 
+The milestone integration audit reopened this phase. This report records the original phase verification. [Milestone audit](../../v1.0-MILESTONE-AUDIT.md)
+
 **Phase Goal:** Vendored fsb-mcp-server 0.11.5 at vendor/fsb/ stays on SDK 1.29.0, accepts an authenticated device socket on loopback only, keeps the queue and ownership rules, fixes the selector and element-cap defects, and proves the server half of QR pairing plus a separate LAN listener.
 **Verified:** 2026-12-02T03:35:23Z
 **Status:** passed

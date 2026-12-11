@@ -45,7 +45,7 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TS-BRIDGE**: The hub accepts fsb-device:// identities, keeps the Chrome slot, maps deviceClients, stamps device from the server, and authenticates a device socket before any forward traffic. The loopback constructor still throws on a non-loopback bind.
 - [x] **TS-NEARBY**: install --phone performs adb install, adb reverse tcp:7225 tcp:7225, and QR pairing. A coding agent can complete launcher to messaging app to calendar over stdio when a device or emulator is available. If it is not, the gap is logged and the phase still exits.
 - [x] **TS-QR**: A first pairing prints a single-use QR in the terminal and on any surface that already exists. The QR expires in 60 seconds. The binding lasts 60 days, or until revoke, wipe, or cache clear.
-- [x] **TS-LAN**: A cable-free nearby phone enters through a separate authenticated listener that injects a socket. The hub itself stays loopback-only.
+- [ ] **TS-LAN**: A cable-free nearby phone enters through a separate authenticated listener that injects a socket. The hub itself stays loopback-only.
 - [x] **TS-SERVICE**: The app is a Kotlin AccessibilityService, min SDK 30, with the flags the architecture names, never isAccessibilityTool. type_text tries ACTION_SET_TEXT, then the service InputConnection on API 33+. API 30–32 failure is a typed error, not a per-key tap.
 - [x] **TS-RECORDER**: complete_task, partial_task, and fail_task close a session with the existing agent-scoped fields. Message bodies from messaging apps are not retained.
 - [x] **TS-NOGO**: Banking, payments, authenticators, SMS, email, password managers, health, children's apps, Settings grant pages, the permission controller, and the package installer are refused at execution time.
@@ -72,9 +72,9 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **RD-WIRES**: One relay endpoint speaks legacy Streamable HTTP and the 2026-07-28 stateless shape, modern-first.
 - [x] **RD-DISCONNECT**: A dropped phone socket fails the in-flight call with device_disconnected inside the client timeout.
 - [x] **RD-IDEMPOTENT**: A retry of the same handle returns the stored result and does not gesture again.
-- [x] **RD-LONGACTION**: run_task, stop_task, and get_task_status are the long-action pattern on the relay. They are hidden, not faked, on the nearby-only surface.
+- [ ] **RD-LONGACTION**: run_task, stop_task, and get_task_status are the long-action pattern on the relay. They are hidden, not faked, on the nearby-only surface.
 - [x] **RD-FGS**: The outbound socket lives in the accessibility-service process. Foreground type is connectedDevice, or specialUse with the subtype property if a device rejects it. Never dataSync.
-- [x] **RD-FCM**: FCM wake checks priority and falls back to a visible notification. FCM does not carry tool payloads.
+- [ ] **RD-FCM**: FCM wake checks priority and falls back to a visible notification. FCM does not carry tool payloads.
 - [x] **RD-DASHBOARD**: A connected-agents page lists bindings and can revoke one. When that surface exists, it can also show the pairing QR.
 - [x] **RD-DIRECTORY**: server.json has a remotes[] entry and tool annotations sufficient for a later directory submission. Acceptance by Anthropic is not an exit criterion.
 - [x] **RD-DUMBPIPE-DOC**: The dumb-pipe alternative is a short document. It is not implemented.
@@ -143,8 +143,8 @@ This milestone is the whole architecture. There is no v2 backlog. "Hidden" is a 
 - [x] **TOOL-A13**: close_tab sends GLOBAL_ACTION_HOME and does not claim a force-stop.
 - [x] **TOOL-A14**: get_dom_snapshot returns the reduced JSON projection and keeps delta encoding.
 - [x] **TOOL-A15**: capture_screenshot returns a viewport JPEG. full_page, element, and device_mode are dropped.
-- [x] **TOOL-A16**: run_task starts an on-phone loop and returns a handle. It is hidden until the remote phase.
-- [x] **TOOL-A17**: stop_task stops that loop. It is hidden until the remote phase.
+- [ ] **TOOL-A16**: run_task starts an on-phone loop and returns a handle. It is hidden until the remote phase.
+- [ ] **TOOL-A17**: stop_task stops that loop. It is hidden until the remote phase.
 - [x] **TOOL-A18**: get_task_status reports the handle. It is hidden until the remote phase.
 - [x] **TOOL-A19**: trigger starts live-observe on TYPE_WINDOW_CONTENT_CHANGED, filtered to a locator.
 - [x] **TOOL-A20**: stop_trigger stops a live-observe trigger.
@@ -227,7 +227,7 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TS-BRIDGE | Phase 2 | Complete |
 | TS-NEARBY | Phase 3 | Complete |
 | TS-QR | Phase 3 | Complete |
-| TS-LAN | Phase 2 | Complete |
+| TS-LAN | Phase 2 | Pending |
 | TS-SERVICE | Phase 3 | Complete |
 | TS-RECORDER | Phase 3 | Complete |
 | TS-NOGO | Phase 3 | Complete |
@@ -252,9 +252,9 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | RD-WIRES | Phase 4 | Complete |
 | RD-DISCONNECT | Phase 4 | Complete |
 | RD-IDEMPOTENT | Phase 4 | Complete |
-| RD-LONGACTION | Phase 4 | Complete |
+| RD-LONGACTION | Phase 4 | Pending |
 | RD-FGS | Phase 4 | Complete |
-| RD-FCM | Phase 4 | Complete |
+| RD-FCM | Phase 4 | Pending |
 | RD-DASHBOARD | Phase 4 | Complete |
 | RD-DIRECTORY | Phase 4 | Complete |
 | RD-DUMBPIPE-DOC | Phase 4 | Complete |
@@ -319,8 +319,8 @@ Every v1 requirement maps to exactly one phase. Split work is not a second mappi
 | TOOL-A13 | Phase 3 | Complete |
 | TOOL-A14 | Phase 3 | Complete |
 | TOOL-A15 | Phase 3 | Complete |
-| TOOL-A16 | Phase 4 | Complete |
-| TOOL-A17 | Phase 4 | Complete |
+| TOOL-A16 | Phase 4 | Pending |
+| TOOL-A17 | Phase 4 | Pending |
 | TOOL-A18 | Phase 4 | Complete |
 | TOOL-A19 | Phase 5 | Complete |
 | TOOL-A20 | Phase 5 | Complete |

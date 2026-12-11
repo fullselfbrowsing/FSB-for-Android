@@ -36,6 +36,8 @@ gaps:
 
 # Phase 4: Remote phone Verification Report
 
+The milestone integration audit reopened this phase. This report records the original phase verification. [Milestone audit](../../v1.0-MILESTONE-AUDIT.md)
+
 **Phase Goal:** The same cross-app task runs through the existing Fly app fsb-server, the consent screen names the remote agent, and this run does not fly deploy.
 **Verified:** 2026-12-02T16:36:00Z
 **Status:** passed after the follow-up fix. The two gaps below were closed: the pending pair keeps the relay dial, `device:auth` accepts the phone Origin header, and the QR name comes from the consented client hostname.
