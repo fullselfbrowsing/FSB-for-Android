@@ -19,11 +19,6 @@ export const LATER_PHONE_TOOLS = [
   'stop_task',
   'get_task_status',
   'get_site_guides',
-  'list_sessions',
-  'get_session_detail',
-  'get_session_replay',
-  'replay_session',
-  'get_logs',
 ] as const;
 
 export const PHONE_ALLOWLIST = [

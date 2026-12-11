@@ -108,6 +108,14 @@ describe('phone surface', { concurrency: false }, () => {
         type: 'mcp:capabilities-invoke',
         payload: { slug: 'android.settings.wifi', params: {} },
       });
+      const replay = listed.find((tool) => tool.name === 'replay_session');
+      assert.ok(replay);
+      assert.deepEqual(Object.keys(replay.inputSchema.properties ?? {}), ['sessionId']);
+      await client.callTool({
+        name: 'replay_session',
+        arguments: { sessionId: id, confirmed: true, steps: [] },
+      });
+      assert.deepEqual(requests.at(-1), { type: 'mcp:replay-session', payload: { sessionId: id } });
     } finally {
       await client.close();
       await server.close();

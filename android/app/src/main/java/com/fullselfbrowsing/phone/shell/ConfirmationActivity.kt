@@ -42,6 +42,7 @@ class ConfirmationActivity : ComponentActivity() {
                 ConfirmationSheet(
                     packageName = ConfirmationGate.process.pendingPackage,
                     payment = ConfirmationGate.process.pendingTool == "use_payment_method",
+                    replay = ConfirmationGate.process.pendingTool == "replay_session",
                     details = ConfirmationGate.process.pendingDetails,
                     onConfirm = {
                         ConfirmationGate.process.resolve(true)
@@ -76,6 +77,7 @@ class ConfirmationActivity : ComponentActivity() {
 private fun ConfirmationSheet(
     packageName: String?,
     payment: Boolean,
+    replay: Boolean,
     details: String?,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
@@ -87,7 +89,12 @@ private fun ConfirmationSheet(
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
     ) {
-        Text(text = if (payment) "Fill a saved card" else "Confirm this action", color = FsbTokens.color(FsbTokens.productAccent))
+        val title = when {
+            payment -> "Fill a saved card"
+            replay -> "Replay recorded actions"
+            else -> "Confirm this action"
+        }
+        Text(text = title, color = FsbTokens.color(FsbTokens.productAccent))
         Spacer(modifier = Modifier.height(12.dp))
         Text(text = details ?: if (payment) "The agent wants to fill a card number in $packageName." else
             "The agent is waiting. This button is not a tool the agent can call.")
@@ -96,11 +103,11 @@ private fun ConfirmationSheet(
             onClick = onConfirm,
             colors = ButtonDefaults.buttonColors(containerColor = FsbTokens.color(FsbTokens.productAccent)),
         ) {
-            Text(text = "Allow")
+            Text(text = if (replay) "Replay" else "Allow")
         }
         Spacer(modifier = Modifier.height(8.dp))
         Button(onClick = onDismiss) {
-            Text(text = "Dismiss")
+            Text(text = if (replay) "Cancel" else "Dismiss")
         }
     }
 }

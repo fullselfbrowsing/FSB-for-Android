@@ -3,11 +3,14 @@ package com.fullselfbrowsing.phone.record
 import com.fullselfbrowsing.phone.safety.MaskNode
 import com.fullselfbrowsing.phone.safety.PasswordMask
 import com.fullselfbrowsing.phone.safety.TypedSecrets
+import java.io.File
 
 class SessionRecorder(
     private val secrets: TypedSecrets = TypedSecrets(),
+    journalFile: File? = null,
 ) {
     val logSink = StringBuilder()
+    internal val journal = journalFile?.let { ReplayJournal(it, ReplaySeal.android()) }
 
     fun record(packageName: String, actionSummary: String, messageBody: String? = null) {
         val known = secrets.snapshot()
@@ -33,6 +36,7 @@ class SessionRecorder(
             "fail_task" -> "failed"
             else -> "not-ready"
         }
+        journal?.finish(status)
         return RecorderClose(
             success = tool != "fail_task",
             status = status,
