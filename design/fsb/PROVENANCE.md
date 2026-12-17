@@ -17,3 +17,43 @@ Fetched:
 The phone does not load Google Fonts. `fonts.css` still records the specimen `@import`. The app vendors the two wordmark weights and uses the system sans for body text. Space Mono is not bundled.
 
 Product accent is `#ff6b35`. Overlay accent is `#ff8c00`. They are not swapped.
+
+The Android launcher foreground and Google Play listing icon use the version-free mark from `mcp/assets/fsb-mcp-icon.png` in Full Self Browsing at `1a9abc52d`. The adaptive foreground preserves the white lettering on transparency. The listing export fills the corners with black and carries an sRGB profile. The notification glyph follows the drawn B used in the FSB wordmark.
+
+The README logo, `docs/assets/fsb-logo-light.svg` and `docs/assets/fsb-logo-dark.svg`, is a read-only copy of `docs/assets/` in Full Self Browsing at `1a9abc52d`.
+
+## Showcase brand fold
+
+The phone's launch splash copies the showcase's Home logo, where "Full Self-Browsing" folds into the FSB mark. These files are read-only copies from Full Self Browsing at `1a9abc52db57d1365b9d6318aa908f20d24afc82` (`main` on 2026-12-10), byte for byte:
+
+- `showcase/brand-fold.component.scss`, from `showcase/angular/src/app/layout/brand-fold/`. It holds every timing and curve of the fold. `BrandFoldParityTest` fails if the phone's `BrandFold.TRACKS` drifts from it.
+- `showcase/brand-fold.component.html` and `showcase/brand-fold.component.ts`, from the same folder. They hold the words, the split mark and the drawn B's path.
+- `showcase/fsb-wordmark.css`, from `showcase/angular/src/styles/`. It holds the mark's geometry: thin F, heavy S, and a B 0.74em tall.
+- `decisions/0023-home-brand-fold-and-agents-merge.md`, from `design-system/decisions/`. It records the fold and its one motion exception, the S's overshoot.
+
+The splash keeps every per-part timing and curve. It is not a copy of the site's clock. The site holds the whole name for 2.2 s before the fold. The splash fades the name in over 250 ms, holds it until 1.2 s, folds by 1.86 s, holds the mark, and fades out by 2.5 s.
+
+## Vault icon
+
+The control panel's Vault tab, and the box on the vault's status card, use the vault glyph FSB's own vault section shows (`fa-vault`).
+
+- Source: the npm package `@fortawesome/fontawesome-free` 6.6.0, file `svgs/solid/vault.svg`, code point U+E2C5.
+- Licence: Font Awesome Free. Its icons are under CC BY 4.0, by Fonticons, Inc. The licence file is copied byte for byte to `icons/fontawesome-LICENSE.txt`, and the README credits the icon.
+- SHA-256 of the SVG: `cb94e16cffaa5056f3ade1a72896735713bc7c6912e70773fabb6a8a480f1188`.
+- Edits: its one path is copied unchanged into the VectorDrawable `android/app/src/main/res/drawable/ic_vault.xml`, with the SVG's 576 by 512 viewBox as the viewport. The fill is set to white, and the size to 18 by 16 dp. The navigation bar tints it like the other tab icons, which are stroked rather than filled.
+
+## Licence texts in the app
+
+The texts the app shows under Settings, Open-source licences, from `android/app/src/main/assets/licenses/`. Fetched on 2026-12-16, from GitHub with `gh api` and from the Gradle cache.
+
+- `apache-2.0.txt`: the Apache License 2.0. From `keemobile/kotpass` at tag `0.13.0`, `kotpass/src/main/java/org/apache/commons/lang3/LICENSE.txt`, byte for byte. SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`.
+- `commons-lang-NOTICE.txt`: Apache Commons Lang's NOTICE, under the Apache License 2.0. From `keemobile/kotpass` at tag `0.13.0`, `kotpass/src/main/java/org/apache/commons/lang3/NOTICE.txt`, byte for byte. SHA-256 `73c3dd73ad54910699e4e364345798d083a9126b9799663d4bdce8d7468b7f66`.
+- `kotlin-xml-builder-LICENSE.txt`: the Apache License 2.0, as Kotlin Xml Builder ships it. From `keemobile/kotpass` at tag `0.13.0`, `kotpass/src/main/kotlin/org/redundent/kotlin/xml/LICENSE.txt`, byte for byte. It differs from `apache-2.0.txt` only in a leading blank line and in the appendix's placeholder brackets, `{}` rather than `[]`, so it is kept as its own file. SHA-256 `b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1`.
+- `mit-kotpass.txt`: the MIT License, "Copyright (c) 2021 Denis T.". From `keemobile/kotpass` at tag `0.13.0`, `LICENSE.txt` at the repository root, byte for byte. SHA-256 `67d2dd2de476750a80d5f86d03a1f98195c59cc4e033f69f4cd8f79d5a59fb1e`.
+- `bouncycastle.txt`: the Bouncy Castle Licence. From `keemobile/kotpass` at tag `0.13.0`, the licence comment at the top of `kotpass/src/main/kotlin/app/keemobile/kotpass/cryptography/engines/Argon2Engine.kt` (lines 2 to 20). The comment markers and the `<p>` paragraph tags are removed, and the words are unchanged. SHA-256 `176580c5c17bc7430aef245da0aba30825265150c87b8fe786da46f0c27a809b`.
+- `go-re2j.txt`: the Go licence, BSD-3-Clause style, that RE2/J carries. From `google/re2j` at tag `re2j-1.9`, `LICENSE`, byte for byte. SHA-256 `26a6133577cc8e48d7c002ac4d4a554786e7c0e1732e10f2db205e5e494c411b`.
+- `mlkit-third-party-licenses.txt`: ML Kit's own notices for the 98 libraries it includes. The entry `third_party_licenses.txt` of `barcode-scanning-17.3.0.aar` (`com.google.mlkit:barcode-scanning:17.3.0`) in the Gradle cache, byte for byte, 1,147,454 bytes. SHA-256 `e9b45ff61aa848676acbf17cc816b2bc3dbf9ae1b57b92ea4018bb0a44347614`.
+- `ofl-1.1-poppins.txt`: the SIL Open Font License 1.1. A byte copy of the vendored `fonts/poppins-license.txt`. SHA-256 `6be04893d770899a015649c7aa3b582f871b272f8747a92b78b17c3e5c8b2573`.
+- `mpl-2.0.txt`: the Mozilla Public License 2.0, under which the Public Suffix List is published. OkHttp 5.5.1 ships that list as `assets/PublicSuffixDatabase.list` (132,737 bytes) in `okhttp-android-5.5.1.aar` (`com.squareup.okhttp3:okhttp:5.5.1` on Android), and neither that AAR nor its `classes.jar` carries a licence text, so the text comes from the list's own repository: `publicsuffix/list` at commit `19e7f321a5e762802c0604e4f0051acbebd04cbe` (`main` on 2026-12-16), `LICENSE`, byte for byte, 16,727 bytes, git blob `ee6256cdb62a765749a71aae3abea32884301cd1`. Fetched with `gh api` on 2026-12-16 (review B-WR-04). SHA-256 `66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172`.
+
+`LicencesTest` checks the list in `OpenSourceLicences.kt` against the `implementation` lines of `android/app/build.gradle.kts`, checks each hash above against its file, and checks that every file in that folder is named in the list and here. It also lists the data files inside the dependency jars on the unit tests' classpath and fails on one it has not seen, so a new one gets its licence checked. A file in an AAR's `assets/`, as the Public Suffix List is, is not on that classpath: AGP gives unit tests each AAR's `classes.jar` only, so the OkHttp entry is pinned to name the list instead.

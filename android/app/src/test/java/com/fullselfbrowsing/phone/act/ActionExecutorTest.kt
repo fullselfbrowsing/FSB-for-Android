@@ -33,7 +33,9 @@ class ActionExecutorTest {
             assertTrue(harness.sink.total() > before)
         }
         val hold = harness.executor.execute(frame("cdpClickAndHold", """{"x":10,"y":20,"holdMs":40}"""))
-        assertEquals(1, harness.sink.longClicks)
+        // Review WR-12: the hold presses the point asked for, never the focused field, for at least a long press.
+        assertEquals(0, harness.sink.longClicks)
+        assertEquals(Triple(10, 20, 600L), harness.sink.strokes.last())
         assertTrue(hold.success)
         val inserted = harness.executor.execute(frame("cdpInsertText", """{"text":"hi"}"""))
         assertTrue(inserted.success)
@@ -52,6 +54,24 @@ class ActionExecutorTest {
         assertEquals(editors, harness.sink.editorActions)
         assertFalse(snake.success)
         assertNotEquals("sent", snake.status)
+    }
+
+    @Test
+    fun theHighlightLooksUpOnlyARefAndItsFailureNeverFailsTheAction() {
+        val asked = mutableListOf<String>()
+        val harness = harness(targetLookup = { ref ->
+            asked.add(ref)
+            error("the node went away")
+        })
+        seed(harness.refs)
+        val clicked = harness.executor.execute(frame("click", """{"ref":"e5"}"""))
+        assertTrue(clicked.success)
+        assertEquals(1, harness.sink.total())
+        assertEquals(listOf("e5"), asked)
+        // The extension highlights only a call that names its element.
+        harness.executor.execute(frame("pressEnter", "{}"))
+        harness.executor.execute(frame("scroll", """{"direction":"down"}"""))
+        assertEquals(listOf("e5"), asked)
     }
 
     @Test
@@ -107,6 +127,35 @@ class ActionExecutorTest {
     }
 
     @Test
+    fun scrollsReachTheListAndSayWhenNothingMoved() {
+        val harness = harness()
+        harness.executor.execute(frame("scroll", """{"direction":"up","amount":450.5}"""))
+        assertEquals(450, harness.sink.lastScrollAmount)
+        assertEquals(false, harness.sink.lastForward)
+        harness.executor.execute(frame("scroll", """{"direction":"down"}"""))
+        assertEquals(0, harness.sink.lastScrollAmount)
+        assertEquals(true, harness.sink.lastForward)
+        harness.executor.execute(frame("scrollToBottom", "{}"))
+        harness.executor.execute(frame("scrollToTop", "{}"))
+        assertEquals(listOf(true, false), harness.sink.edges)
+        // Nothing to bring on screen without a ref, and no gesture is sent.
+        val noRef = harness.executor.execute(frame("scrollToElement", "{}"))
+        assertEquals("invalid_arguments", noRef.errorCode)
+        assertEquals(0, harness.sink.shown)
+        seed(harness.refs)
+        val shown = harness.executor.execute(frame("scrollToElement", """{"ref":"e5"}"""))
+        assertTrue(shown.success)
+        assertEquals(1, harness.sink.shown)
+        // A gesture the phone did not carry out is not reported as done.
+        harness.sink.performedOk = false
+        for (tool in listOf("scroll", "scrollToTop", "scrollToElement", "cdpScrollAt", "cdpClickAndHold", "doubleClick", "dragdrop")) {
+            val result = harness.executor.execute(frame(tool, """{"ref":"e5","x":5,"y":6,"deltaY":100,"sourceRef":"e1","targetRef":"e2"}"""))
+            assertEquals(tool, "not-ready", result.errorCode)
+            assertFalse(tool, result.success)
+        }
+    }
+
+    @Test
     fun touchStartCancelsThroughTheServiceHandler() {
         val sink = RecordingSink()
         val latch = PauseLatch()
@@ -136,7 +185,7 @@ class ActionExecutorTest {
         }
     }
 
-    private fun harness(sdk: Int = 33): Harness {
+    private fun harness(sdk: Int = 33, targetLookup: (String) -> OverlayBadge.Target? = { null }): Harness {
         val sink = RecordingSink()
         val refs = RefTable()
         val badge = OverlayBadge()
@@ -149,6 +198,7 @@ class ActionExecutorTest {
             badge = badge,
             sdk = sdk,
             tree = { holder.tree },
+            targetLookup = targetLookup,
         )
         return holder
     }
@@ -180,7 +230,18 @@ class RecordingSink : GestureSink {
     var keyTaps = 0
     var setTextCalls = 0
     var setTextOk = true
+    var doubleTaps = 0
     var onClick: () -> Unit = {}
+    val strokes = ArrayList<Triple<Int, Int, Long>>()
+    var edgeOk = false
+    var unconfirmedOk = false
+    var noteText: String? = null
+
+    override fun doubleTap() { doubleTaps += 1 }
+    override fun stroke(x: Int, y: Int, durationMs: Long) { strokes.add(Triple(x, y, durationMs)) }
+    override fun atEdge(): Boolean = edgeOk
+    override fun unconfirmed(): Boolean = unconfirmedOk
+    override fun note(): String? = noteText
 
     override fun click() {
         clicks += 1
@@ -200,11 +261,24 @@ class RecordingSink : GestureSink {
     override fun focus() { focuses += 1 }
     override fun setSelection(start: Int, end: Int) { selections += 1 }
     override fun scroll(forward: Boolean) { scrolls += 1 }
+    var lastScrollAmount = -1
+    var lastForward: Boolean? = null
+    val edges = ArrayList<Boolean>()
+    var shown = 0
+    var performedOk = true
+    override fun scrollBy(forward: Boolean, amount: Int) {
+        scrolls += 1
+        lastScrollAmount = amount
+        lastForward = forward
+    }
+    override fun scrollToEdge(forward: Boolean) { edges.add(forward) }
+    override fun showOnScreen() { shown += 1 }
+    override fun performed(): Boolean = performedOk
     override fun globalBack() { globalBacks += 1 }
     override fun cancelInFlight() { cancelled += 1 }
 
     fun total(): Int {
         return clicks + longClicks + tapCentres + setTextCalls + imeCommits +
-            editorActions + enterKeys + focuses + selections + scrolls + globalBacks
+            editorActions + enterKeys + focuses + selections + scrolls + globalBacks + doubleTaps + strokes.size
     }
 }

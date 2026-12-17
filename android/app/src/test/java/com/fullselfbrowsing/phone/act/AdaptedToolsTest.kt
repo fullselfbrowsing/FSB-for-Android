@@ -3,6 +3,9 @@ package com.fullselfbrowsing.phone.act
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
 import com.fullselfbrowsing.phone.project.RefTable
 import com.fullselfbrowsing.phone.project.UiNode
+import com.fullselfbrowsing.phone.safety.AppAccess
+import com.fullselfbrowsing.phone.safety.AppAccessStore
+import com.fullselfbrowsing.phone.safety.MemoryPrefs
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,13 +17,13 @@ class AdaptedToolsTest {
     @Test
     fun coordinateFramesUseHubFieldsAndDropModifiers() {
         val harness = harness()
-        harness.executor.execute(frame("cdpClickAt", """{"x":12,"y":18}"""))
+        harness.executor.execute(frame("cdpClickAt", """{"x":12.75,"y":18}"""))
         assertEquals(1, harness.sink.strokes)
         assertEquals(12, harness.sink.lastX)
-        val drag = harness.executor.execute(frame("cdpDrag", """{"startX":1,"startY":2,"endX":3,"endY":4}"""))
+        val drag = harness.executor.execute(frame("cdpDrag", """{"startX":1.9,"startY":2,"endX":3,"endY":4}"""))
         assertTrue(drag.success)
         assertEquals(1, harness.sink.lastStartX)
-        harness.executor.execute(frame("cdpScrollAt", """{"x":1,"y":2,"deltaX":3,"deltaY":-4}"""))
+        harness.executor.execute(frame("cdpScrollAt", """{"x":1,"y":2,"deltaX":3,"deltaY":-4.8}"""))
         assertEquals(-4, harness.sink.lastDeltaY)
         val doubled = harness.executor.execute(frame("cdpDoubleClickAt", """{"x":5,"y":6,"ctrl":false,"shift":false,"alt":false}"""))
         assertTrue(doubled.success)
@@ -69,15 +72,14 @@ class AdaptedToolsTest {
     }
 
     @Test
-    fun navigateRefusesKidsAndCloseTabGoesHome() {
+    fun navigateRefusesAnOffAppAndCloseTabGoesHome() {
         val harness = harness()
-        for (url in listOf(
-            "com.android.permissioncontroller",
-            "com.google.android.youtube.kids",
-            "com.google.android.apps.kids.familylink",
-        )) {
-            val result = harness.executor.execute(frame("navigate", """{"url":"$url"}"""))
-            assertEquals("no_go", result.errorCode)
+        AppAccess.use(AppAccessStore(MemoryPrefs()).apply { setMode("com.example.off", AppAccess.Mode.Off) })
+        try {
+            val result = harness.executor.execute(frame("navigate", """{"url":"com.example.off"}"""))
+            assertEquals("app_off", result.errorCode)
+        } finally {
+            AppAccess.use(null)
         }
         assertEquals(0, harness.sink.launches)
         seed(harness.refs)

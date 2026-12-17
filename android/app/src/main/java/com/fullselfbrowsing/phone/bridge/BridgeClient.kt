@@ -1,6 +1,9 @@
 package com.fullselfbrowsing.phone.bridge
 
-import com.fullselfbrowsing.phone.safety.NoGoList
+import com.fullselfbrowsing.phone.Diagnostics
+import com.fullselfbrowsing.phone.act.ResultWords
+import com.fullselfbrowsing.phone.indicator.IconActivity
+import com.fullselfbrowsing.phone.indicator.VisualCall
 import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import okhttp3.OkHttpClient
@@ -18,43 +21,101 @@ class ActionContext(
     val node: com.fullselfbrowsing.phone.safety.MaskNode? = null,
     val locked: Boolean = false,
     val pairingLost: Boolean = false,
+    /** The app in front. [packageName] is the ref's own app, which in split screen or a pop-up window may differ. */
+    val foreground: String? = packageName,
 )
 
 class BridgeClient(
     val store: TokenStore,
     val supervisor: SafetySupervisor,
     private val sockets: DeviceSocket = OkHttpDeviceSocket(),
+    /** Stamps when an agent request arrives. The service passes SystemClock.elapsedRealtime, the clock it compares with. */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
-    private val taskHandles = LinkedHashMap<String, String>()
+    private val incomingFrames = Any()
     var supervisorSawActionBeforeResult: Boolean = false
         private set
     var snapshotProvider: (() -> HandleResult)? = null
-    var actionHandler: ((String) -> HandleResult)? = null
+    var actionHandler: ((String, Long) -> HandleResult)? = null
     var perceptionHandler: ((String) -> HandleResult)? = null
     var phoneToolHandler: ((String) -> HandleResult?)? = null
+    /** Answers the server's question about this phone. It is asked before [screenGuard], which it must never run. */
+    var diagnosticsHandler: ((String) -> HandleResult?)? = null
     var privateSurfaceVisible: () -> Boolean = { false }
+    /** The words for a call [privateSurfaceVisible] refused: the FSB screen's, unless the service names another cause. */
+    var privateSurfaceWords: () -> ResultWords.Words = { ResultWords.OWN_SCREEN }
     var screenGuard: () -> String? = { null }
+    var onAuthSocketOpened: () -> Unit = {}
+    var onPaired: () -> Unit = {}
+    /** A pairing attempt ended without device:paired: unreachable, wrong certificate, or a spent code. */
+    var onPairFailed: () -> Unit = {}
+    /** The binding has dropped and [STALLED_AFTER] reconnects in a row have not opened a socket. */
+    var onReconnectStalled: () -> Unit = {}
+    /**
+     * Read at every drop: false when the owner turned Reconnect automatically off in Settings, and then no retry is
+     * scheduled. The first connect when the service starts, and [reconnectNow], are not retries and always dial.
+     */
+    var autoReconnect: () -> Boolean = { true }
+    /**
+     * A drop left the stored binding undialled because [autoReconnect] said no, so it waits for the Reconnect button.
+     * Called whenever a stored binding is there to wait for: after its own socket drops, after a failed re-pair over
+     * it, and when [cancelRetry] stops a retry already queued. A failed first pairing, with no binding, never calls it.
+     */
+    var onReconnectSkipped: () -> Unit = {}
     var onDisconnected: () -> Unit = {}
     var onConfirmation: ((String) -> Unit)? = null
+    /**
+     * A refusal the phone acts on, such as a lock that stops the agent. A frame's refusal runs it only after the
+     * frame's reply is written: the stop shuts the socket, and the agent would otherwise read a dropped connection
+     * instead of the reason.
+     */
     var onRefusal: ((String) -> Unit)? = null
+    /** An agent request frame received: its id, type, length in characters, and the client the hub named. */
+    var onInbound: ((id: String?, type: String, chars: Int, client: String?) -> Unit)? = null
+    /** A result written to the socket: only when [WebSocket.send] enqueued it, with the JSON that was sent. */
+    var onResultSent: ((id: String, result: HandleResult, json: String) -> Unit)? = null
+    /** Set while [accept] handles a frame, under its lock: the refusals that wait for the frame's reply. */
+    private var refusalsAfterReply: MutableList<String>? = null
+    /** What kind of work a frame starts, for the pill's motion (`_noteIconActivity`). Never gates the frame. */
+    internal var onActivity: (IconActivity.Form) -> Unit = {}
     var contextProvider: (String) -> ActionContext = { ActionContext() }
     var sessionPurpose: String = PairingPayload.PURPOSE
     var pendingDial: String = PairingPayload.LOOPBACK
+    /** The certificate fingerprint from the Wi-Fi code being paired. */
+    var pendingFingerprint: String? = null
     @Volatile var dropped: Boolean = false
         private set
     @Volatile var connectionGeneration: Long = 0
         private set
+    /**
+     * When the agent request being handled reached the phone, on [clock], stamped before it waited for the request
+     * lock. Read while that request is handled, as a held action is recorded: the server's wait for it started then,
+     * not when the phone got to it (review A-WR-02).
+     */
+    @Volatile var requestArrivedAt: Long = 0L
+        private set
     private var lastActionId: String? = null
     @Volatile private var socket: WebSocket? = null
     @Volatile private var terminated = false
+
+    /** True once [shutDown] has run: the agent was stopped, not a dropped socket or an Unpair ([unbind]). */
+    val isShutDown: Boolean get() = terminated
     private var backoffIndex = 0
+    private var failedReconnects = 0
+    private var reconnectTask: ScheduledFuture<*>? = null
+    /** A retry after a drop is waiting to run. */
+    internal val reconnectScheduled: Boolean get() = reconnectTask?.isDone == false
     private var pingTask: ScheduledFuture<*>? = null
     val backoffMs = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
-    private val scheduler by lazy {
+    private val schedulerLazy = lazy {
         Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "fsb-phone").apply { isDaemon = true }
         }
     }
+    private val scheduler by schedulerLazy
+
+    /** The retry and ping thread was never started, or has been stopped. */
+    internal val schedulerStopped: Boolean get() = !schedulerLazy.isInitialized() || scheduler.isShutdown
 
     fun noteAction(id: String) {
         lastActionId = id
@@ -73,22 +134,29 @@ class BridgeClient(
         return AuthResult(true)
     }
 
-    fun handle(raw: String): HandleResult {
+    fun handle(raw: String, generation: Long = connectionGeneration): HandleResult {
         val type = EnvelopeCodec.field(raw, "type") ?: ""
         val tool = EnvelopeCodec.field(raw, "tool")
         if (type == "mcp:ping") {
             return HandleResult(success = true, errorCode = null, payload = mapOf("pong" to true))
         }
-        if (privateSurfaceVisible()) return HandleResult(false, "confirmation_pending")
+        // As the extension's router does before its switch: whatever the frame's outcome.
+        IconActivity.of(type, tool)?.let { form -> runCatching { onActivity(form) } }
+        // Nothing was asked of the owner here, so the words say what is in the way instead of an approval.
+        if (privateSurfaceVisible()) {
+            return HandleResult(false, "confirmation_pending", ResultWords.fieldsOf(privateSurfaceWords()))
+        }
         if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
+        // The question about the phone itself carries no screen content, so it reads no
+        // screen: the guard would read every window and can stop the agent and unpair.
+        if (type == Diagnostics.TYPE) {
+            return withSession(generation) { diagnosticsHandler?.invoke(raw) } ?: HandleResult(false, "not-ready")
+        }
         screenGuard()?.let { return HandleResult(false, it) }
-        phoneToolHandler?.invoke(raw)?.let { return it }
-        if (sessionPurpose == PairingPayload.RELAY && (type == "mcp:start-task" || tool == "stop_task" || tool == "get_task_status")) {
-            return remoteTask(type, tool, EnvelopeCodec.field(raw, "handle"))
-        }
-        if (tool == "get_task_status" || tool in SafetySupervisor.ABSENT_TOOLS) {
-            return HandleResult(success = false, errorCode = "TOOL_ABSENT")
-        }
+        withSession(generation) { phoneToolHandler?.invoke(raw) }?.let { return it }
+        // There is no task runner on the phone: run_task, stop_task and get_task_status are among these.
+        if (tool in SafetySupervisor.ABSENT_TOOLS) return HandleResult(false, "TOOL_ABSENT")
+        if (type == "mcp:execute-action") return handleAction(raw, tool, generation)
         if (type == "mcp:get-page-snapshot" || type == "mcp:read-page" || type == "mcp:get-dom" || type == "mcp:capture-screenshot") {
             val guarded = guardRead(raw, type)
             if (guarded != null) return guarded
@@ -97,58 +165,64 @@ class BridgeClient(
             }
             return perceptionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
         }
-        if (type == "mcp:execute-action") {
-            supervisorSawActionBeforeResult = true
-            val wasPending = supervisor.gate.refresh()
-            val context = contextProvider(raw)
-            val decision = supervisor.decide(
-                PhoneAction(
-                    tool = tool ?: "",
-                    frameType = type,
-                    packageName = context.packageName,
-                    nodeLabel = context.nodeLabel,
-                    node = context.node,
-                    params = mapOf(
-                        "confirmed" to EnvelopeCodec.field(raw, "confirmed"),
-                        "text" to EnvelopeCodec.field(raw, "text"),
-                        "locked" to context.locked,
-                        "pairingLost" to context.pairingLost,
-                    ),
-                ),
-            )
-            if (!decision.success) {
-                if (decision.code == "confirmation_pending" && !wasPending) {
-                    onConfirmation?.invoke(raw)
-                    return HandleResult(success = false, errorCode = decision.code, hold = true)
-                }
-                if (decision.code != "confirmation_pending") onRefusal?.invoke(decision.code)
-                return HandleResult(success = false, errorCode = decision.code)
-            }
-            lastActionId = EnvelopeCodec.field(raw, "id")
-            val result = actionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
-            if (result.errorCode == "confirmation_pending" && !wasPending && supervisor.gate.isPending) {
-                onConfirmation?.invoke(raw)
-                return HandleResult(false, result.errorCode, hold = true)
-            }
-            return result
-        }
         if (type == "mcp:task-status" || type in ROUTED) {
             return perceptionHandler?.invoke(raw) ?: HandleResult(success = false, errorCode = "not-ready")
         }
         return HandleResult(success = false, errorCode = "not-ready")
     }
 
-    @Synchronized
-    private fun remoteTask(type: String, tool: String?, handle: String?): HandleResult {
-        if (handle.isNullOrBlank() || handle.length > 100) return HandleResult(false, "handle_required")
-        if (type == "mcp:start-task" && handle !in taskHandles) {
-            if (taskHandles.size >= 64) taskHandles.remove(taskHandles.keys.first())
-            taskHandles[handle] = "needs_provider"
-        }
-        val current = taskHandles[handle] ?: return HandleResult(false, "handle_not_found")
-        val status = if (tool == "stop_task") "stopped" else current
-        taskHandles[handle] = status
-        return HandleResult(true, null, mapOf("handle" to handle, "status" to status))
+    private fun handleAction(raw: String, tool: String?, generation: Long): HandleResult {
+        val disconnected = HandleResult(false, "device_disconnected")
+        val context = contextProvider(raw)
+        val permission = withSession(generation) session@{
+            supervisorSawActionBeforeResult = true
+            val wasPending = supervisor.gate.refresh()
+            val action = PhoneAction(
+                tool = tool.orEmpty(),
+                frameType = "mcp:execute-action",
+                packageName = context.packageName,
+                nodeLabel = context.nodeLabel,
+                node = context.node,
+                params = mapOf(
+                    "confirmed" to EnvelopeCodec.field(raw, "confirmed"),
+                    "text" to EnvelopeCodec.field(raw, "text"),
+                    "key" to EnvelopeCodec.field(raw, "key"),
+                    "locked" to context.locked,
+                    "pairingLost" to context.pairingLost,
+                ),
+            )
+            // A ref in Android's permission screen or package installer while that screen is not the app in front,
+            // in split screen or a pop-up window: the approved run needs the screen in front, so its sheet could never
+            // run. It is refused before any sheet opens. A locked phone and a lost pairing go on to decide, so their
+            // stops still fire (review WR-01).
+            if (!context.locked && !context.pairingLost && context.packageName != context.foreground &&
+                supervisor.holdsForScreen(action)
+            ) return@session HandleResult(false, "system_screen_not_in_front")
+            val decision = supervisor.decide(action)
+            if (decision.success) {
+                lastActionId = EnvelopeCodec.field(raw, "id")
+                HandleResult(true, null)
+            } else if (decision.code == "confirmation_pending" && !wasPending) {
+                onConfirmation?.invoke(raw)
+                HandleResult(false, decision.code, hold = true)
+            } else {
+                if (decision.code != "confirmation_pending") refused(decision.code)
+                HandleResult(false, decision.code)
+            }
+        } ?: return disconnected
+        if (!permission.success) return permission
+        val result = actionHandler?.invoke(raw, generation) ?: return HandleResult(false, "not-ready")
+        return withSession(generation) {
+            if (result.errorCode == "confirmation_pending" && supervisor.gate.isPending) {
+                onConfirmation?.invoke(raw)
+                HandleResult(false, result.errorCode, hold = true)
+            } else result
+        } ?: disconnected
+    }
+
+    private fun refused(code: String) {
+        val waiting = refusalsAfterReply
+        if (waiting != null) waiting += code else onRefusal?.invoke(code)
     }
 
     private fun guardRead(raw: String, type: String): HandleResult? {
@@ -162,11 +236,8 @@ class BridgeClient(
             ),
         )
         if (!decision.success) {
-            onRefusal?.invoke(decision.code)
+            refused(decision.code)
             return HandleResult(success = false, errorCode = decision.code)
-        }
-        if (context.packageName != null && NoGoList.refuses(context.packageName)) {
-            return HandleResult(success = false, errorCode = "no_go")
         }
         return null
     }
@@ -175,41 +246,82 @@ class BridgeClient(
     fun sendResult(id: String, result: HandleResult, generation: Long = connectionGeneration) {
         if (dropped || generation != connectionGeneration || (supervisor.selfDisabled && result.success)) return
         val open = socket ?: return
-        open.send(resultJson(id, result))
+        val json = resultJson(id, result)
+        if (open.send(json)) runCatching { onResultSent?.invoke(id, result, json) }
     }
 
-    fun openPair(token: String): WebSocket {
+    /** Returns null when the dial is a Wi-Fi address and there is no fingerprint to pin. */
+    fun openPair(token: String): WebSocket? {
         val frame = pairFrame(token)
-        return connect(pendingDial, origin = null, firstFrame = frame.json, pairingPurpose = sessionPurpose)
+        val dial = pendingDial
+        return connect(dial, origin = null, firstFrame = frame.json, pin = pinFor(dial, pendingFingerprint), pairingPurpose = sessionPurpose)
     }
 
-    fun openAuth(deviceId: String, secret: String): WebSocket {
+    /**
+     * Returns null when the stored dial is a Wi-Fi address and its fingerprint is missing,
+     * and when the stored binding is one this build does not dial. That binding is deleted.
+     */
+    fun openAuth(deviceId: String, secret: String): WebSocket? {
+        if (store.forgetDisallowed()) return null
         val frame = authFrame(deviceId, secret)
-        return connect(activeDial(), origin = frame.origin, firstFrame = frame.json)
+        val dial = activeDial()
+        return connect(dial, origin = frame.origin, firstFrame = frame.json, pin = pinFor(dial, store.readFingerprint()))
     }
 
     private fun activeDial(): String = store.readDial() ?: pendingDial
 
+    /** Only a Wi-Fi dial is pinned. The cable dials loopback, which has no TLS. */
+    private fun pinFor(dial: String, fingerprint: String?): String? {
+        return if (PairingPayload.lanHost(dial) != null) fingerprint.orEmpty() else null
+    }
+
     @Synchronized
-    private fun connect(url: String, origin: String?, firstFrame: String, pairingPurpose: String? = null): WebSocket {
+    private fun connect(
+        url: String,
+        origin: String?,
+        firstFrame: String,
+        pin: String?,
+        pairingPurpose: String? = null,
+    ): WebSocket? {
+        // A stopped client dials nothing: its retry and ping thread is gone.
+        if (terminated) return null
+        if (pin != null && !PairingPayload.fingerprintAllowed(pin)) {
+            // A Wi-Fi address with no fingerprint has nothing to prove the computer's identity.
+            if (pairingPurpose != null && !terminated) onPairFailed()
+            return null
+        }
         stopPing()
+        reconnectTask?.cancel(false)
+        if (socket != null && !dropped) endSession()
+        if (pairingPurpose != null) failedReconnects = 0
         connectionGeneration += 1
-        taskHandles.clear()
+        val generation = connectionGeneration
         val previous = socket
-        val opened = sockets.open(url, origin, firstFrame, object : SocketEvents {
+        val events = object : SocketEvents {
+            override fun onOpen(webSocket: WebSocket) {
+                withSession(generation) {
+                    if (pairingPurpose == null && webSocket === socket) {
+                        failedReconnects = 0
+                        onAuthSocketOpened()
+                    }
+                }
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (webSocket === socket && !terminated) accept(webSocket, text, url, pairingPurpose)
+                if (webSocket === socket && !terminated) accept(webSocket, text, url, pin, pairingPurpose, generation)
             }
 
             override fun onClosed(webSocket: WebSocket) {
                 synchronized(this@BridgeClient) {
                     if (webSocket !== socket || terminated || dropped) return
-                    dropped = true
-                    onDisconnected()
+                    endSession()
+                    // A pairing socket that is still current never received device:paired.
+                    if (pairingPurpose != null) onPairFailed()
                     scheduleReconnect()
                 }
             }
-        })
+        }
+        val opened = sockets.open(url, origin, firstFrame, events, pin)
         socket = opened
         previous?.close(1000, "replaced")
         dropped = false
@@ -218,24 +330,64 @@ class BridgeClient(
         return opened
     }
 
-    private fun accept(webSocket: WebSocket, text: String, dial: String, pairingPurpose: String?) {
+    private fun accept(
+        webSocket: WebSocket,
+        text: String,
+        dial: String,
+        pin: String?,
+        pairingPurpose: String?,
+        generation: Long,
+    ) {
+        val arrivedAt = clock()
         val type = EnvelopeCodec.field(text, "type") ?: return
         if (type == "device:paired") {
             if (pairingPurpose == null) return
             val deviceId = EnvelopeCodec.field(text, "deviceId") ?: return
             val secret = EnvelopeCodec.field(text, "secret") ?: return
             val expires = EnvelopeCodec.field(text, "expiresAt")?.toLongOrNull() ?: return
-            store.write(secret, deviceId, expires, dial, pairingPurpose)
-            sessionPurpose = pairingPurpose
-            openAuth(deviceId, secret)
+            withSession(generation) {
+                store.write(secret, deviceId, expires, dial, pairingPurpose, pin.orEmpty())
+                sessionPurpose = pairingPurpose
+                onPaired()
+                openAuth(deviceId, secret)
+            }
             return
         }
         if (pairingPurpose != null || type == "mcp:pong") return
-        val result = handle(text)
-        if (result.hold || webSocket !== socket || dropped || (supervisor.selfDisabled && result.success)) return
-        val id = EnvelopeCodec.field(text, "id") ?: return
-        webSocket.send(resultJson(id, result))
+        val metered = type.startsWith("mcp:") && type != "mcp:ping"
+        if (metered) runCatching { onInbound?.invoke(EnvelopeCodec.field(text, "id"), type, text.length, clientOf(text)) }
+        val refusals = mutableListOf<String>()
+        val result = serializeRequest {
+            if (webSocket !== socket || terminated || dropped) return@serializeRequest null
+            requestArrivedAt = arrivedAt
+            refusalsAfterReply = refusals
+            try {
+                when (type) {
+                    "mcp:execute-action", "mcp:capture-screenshot" -> handle(text, generation)
+                    else -> withSession(generation) { handle(text, generation) }
+                }
+            } finally {
+                refusalsAfterReply = null
+            }
+        }
+        try {
+            if (result == null || result.hold || webSocket !== socket || dropped || (supervisor.selfDisabled && result.success)) return
+            val id = EnvelopeCodec.field(text, "id") ?: return
+            val json = resultJson(id, result)
+            if (webSocket.send(json) && metered) runCatching { onResultSent?.invoke(id, result, json) }
+        } finally {
+            refusals.forEach { code -> onRefusal?.invoke(code) }
+        }
     }
+
+    /**
+     * The client the hub named on a frame, read at the top level only: `payload.params` is the agent's own text.
+     * Without one, the visual-session sidecar's client, which the server allowlists. Null when neither is there.
+     */
+    private fun clientOf(text: String): String? = runCatching {
+        val stamped = (org.json.JSONObject(text).opt("client") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        stamped?.take(VisualCall.MAX_CLIENT) ?: VisualCall.of(text)?.client
+    }.getOrNull()
 
     private fun startPing(webSocket: WebSocket) {
         pingTask = scheduler.scheduleAtFixedRate({
@@ -248,7 +400,7 @@ class BridgeClient(
             try {
                 webSocket.send(frame)
             } catch (_: Exception) {
-                dropped = true
+                webSocket.cancel()
             }
         }, PING_MS, PING_MS, TimeUnit.MILLISECONDS)
     }
@@ -261,34 +413,116 @@ class BridgeClient(
     private fun scheduleReconnect() {
         dropped = true
         stopPing()
+        if (!autoReconnect()) {
+            // Reconnect automatically is off: nothing is retried, and a skipped retry is neither counted toward a
+            // stall nor reported as unreachable. Only a stored binding has anything to wait for.
+            reconnectTask?.cancel(false)
+            reconnectTask = null
+            if (reconnectAuth().ok) runCatching { onReconnectSkipped() }
+            return
+        }
+        failedReconnects += 1
+        if (failedReconnects == STALLED_AFTER && reconnectAuth().ok) onReconnectStalled()
         val delay = backoffMs[backoffIndex.coerceAtMost(backoffMs.lastIndex)]
         backoffIndex = (backoffIndex + 1).coerceAtMost(backoffMs.lastIndex)
         reconnectPlan()
-        scheduler.schedule({
+        val generation = connectionGeneration
+        reconnectTask = scheduler.schedule({
             synchronized(this) {
-                if (terminated || !reconnectAuth().ok) return@schedule
+                if (generation != connectionGeneration || terminated || !reconnectAuth().ok) return@schedule
+                // Turned off while this retry waited: the binding waits for the Reconnect button instead (review
+                // A-IN-05). cancelRetry usually got here first; the hook is safe to run twice.
+                if (!autoReconnect()) {
+                    runCatching { onReconnectSkipped() }
+                    return@schedule
+                }
                 val deviceId = store.readDeviceId() ?: return@schedule
                 val secret = store.readSecret() ?: return@schedule
+                // After a failed pairing the stored binding is the one being resumed.
+                store.readPurpose()?.let { sessionPurpose = it }
                 openAuth(deviceId, secret)
             }
         }, delay, TimeUnit.MILLISECONDS)
     }
 
+    internal fun <T> serializeRequest(block: () -> T): T = synchronized(incomingFrames, block)
+
+    @Synchronized
+    internal fun <T> withSession(generation: Long, block: () -> T): T? {
+        if (terminated || dropped || generation != connectionGeneration) return null
+        return block()
+    }
+
+    private fun endSession() {
+        dropped = true
+        onDisconnected()
+    }
+
+    /**
+     * Reconnect automatically was turned off in Settings: a retry already waiting is cancelled, and a dropped binding
+     * waits for the Reconnect button at once, as after a skipped retry (review A-IN-05). A live socket is left alone.
+     */
+    @Synchronized
+    fun cancelRetry() {
+        if (!reconnectScheduled) return
+        reconnectTask?.cancel(false)
+        reconnectTask = null
+        if (dropped && !terminated && reconnectAuth().ok) runCatching { onReconnectSkipped() }
+    }
+
+    /**
+     * Dials the stored binding once, as the Reconnect button asks. False after [shutDown], while a socket is live, or
+     * when there is no binding to dial: no secret, an expired one, or no device id.
+     */
+    @Synchronized
+    fun reconnectNow(): Boolean {
+        if (terminated || (socket != null && !dropped) || !reconnectAuth().ok) return false
+        val deviceId = store.readDeviceId() ?: return false
+        val secret = store.readSecret() ?: return false
+        store.readPurpose()?.let { sessionPurpose = it }
+        return openAuth(deviceId, secret) != null
+    }
+
+    /**
+     * Ends the binding's socket and keeps the client usable for the next pairing. Unlike shutDown, nothing here is
+     * terminal: the scheduler stays, and a later [openPair] or [openAuth] opens a new socket. A live session ends
+     * once, through [onDisconnected], and the old socket's close schedules no retry.
+     */
+    @Synchronized
+    fun unbind() {
+        if (terminated) return
+        reconnectTask?.cancel(false)
+        reconnectTask = null
+        stopPing()
+        if (socket != null && !dropped) endSession()
+        dropped = true
+        connectionGeneration += 1
+        val old = socket
+        socket = null
+        old?.close(1000, "unpaired")
+        backoffIndex = 0
+        failedReconnects = 0
+    }
+
     @Synchronized
     fun shutDown() {
+        if (terminated) return
         terminated = true
+        if (socket != null && !dropped) endSession()
         dropped = true
+        reconnectTask?.cancel(false)
         stopPing()
-        taskHandles.clear()
         socket?.let {
             socket = null
             it.cancel()
-            scheduler.shutdownNow()
         }
+        // Also with no socket, as after an Unpair: the thread would otherwise outlive the service (review A-IN-03).
+        if (schedulerLazy.isInitialized()) scheduler.shutdownNow()
     }
 
     companion object {
         const val PING_MS = 25_000L
+        const val STALLED_AFTER = 5
         private val ROUTED = setOf(
             "mcp:read-page",
             "mcp:get-dom",
@@ -320,11 +554,20 @@ class BridgeClient(
             )
         }
 
+        /**
+         * The result frame. A refusal also carries `error` and `recoveryHint` from [ResultWords], since the server
+         * knows almost none of the phone's codes and prints a generic "page state" refusal for the rest. Words the
+         * result already has are kept.
+         */
         fun resultJson(id: String, result: HandleResult): String {
+            val fields = LinkedHashMap(result.payload)
+            if (!result.success) {
+                for ((key, value) in ResultWords.fields(result.errorCode)) if (fields[key] == null) fields[key] = value
+            }
             val payload = buildString {
                 append("{\"success\":").append(result.success)
                 result.errorCode?.let { append(",\"errorCode\":\"").append(EnvelopeCodec.escape(it)).append('"') }
-                for ((key, value) in result.payload) {
+                for ((key, value) in fields) {
                     if (value == null) continue
                     append(",\"").append(EnvelopeCodec.escape(key)).append("\":")
                     append(jsonValue(value))
@@ -364,26 +607,36 @@ class HandleResult(
 )
 
 interface SocketEvents {
+    fun onOpen(webSocket: WebSocket) {}
     fun onMessage(webSocket: WebSocket, text: String)
     fun onClosed(webSocket: WebSocket)
 }
 
 interface DeviceSocket {
-    fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket
+    /** [pin] is the certificate fingerprint a Wi-Fi server must present. Null means no pinning. */
+    fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents, pin: String? = null): WebSocket
 }
 
 class OkHttpDeviceSocket : DeviceSocket {
     private val client = OkHttpClient.Builder()
         .pingInterval(BridgeClient.PING_MS, TimeUnit.MILLISECONDS)
         .build()
+    private var pinned: Pair<String, OkHttpClient>? = null
 
-    override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents): WebSocket {
+    @Synchronized
+    private fun clientFor(pin: String?): OkHttpClient {
+        if (pin == null) return client
+        pinned?.takeIf { it.first == pin }?.let { return it.second }
+        return PinnedTls.client(client, pin).also { pinned = pin to it }
+    }
+
+    override fun open(url: String, origin: String?, firstFrame: String, events: SocketEvents, pin: String?): WebSocket {
         val request = Request.Builder().url(url).apply {
             if (origin != null) header("Origin", origin)
         }.build()
-        return client.newWebSocket(request, object : WebSocketListener() {
+        return clientFor(pin).newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(firstFrame)
+                if (webSocket.send(firstFrame)) events.onOpen(webSocket)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {

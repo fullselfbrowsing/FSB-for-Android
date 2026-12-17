@@ -1,0 +1,701 @@
+package com.fullselfbrowsing.phone.vault
+
+import app.keemobile.kotpass.cryptography.EncryptedValue
+import app.keemobile.kotpass.database.Credentials
+import app.keemobile.kotpass.database.KeePassDatabase
+import app.keemobile.kotpass.database.modifiers.modifyCredentials
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.security.SecureRandom
+import java.util.UUID
+
+/**
+ * The order of one vault operation, on fakes for the Keystore and the prefs and the real vault file in a temporary
+ * folder: one cipher use per operation, key then file then index then legacy removal, and the orphan rules.
+ */
+class VaultSequenceTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    /** The ports, with every call logged. The "wrapped" key is kept as a plain copy; the Keystore is not here. */
+    private class FakePorts(val dir: File) : VaultPorts {
+        val calls = mutableListOf<String>()
+        val handed = mutableListOf<ByteArray>()
+        val removed = mutableListOf<List<String>>()
+        var storedKey: ByteArray? = null
+        var index: VaultIndex = VaultIndex.EMPTY
+        var raceOnCommit = false
+        var unwrapFails = false
+        var writeFails = false
+        var indexCommits = true
+        var indexThrows = false
+        var readRunsOut = false
+        var writeRunsOut = false
+        /**
+         * The unlocked-device key a first write finds. false opens its wrap to another key, unwrapNewThrows does not
+         * open it, and wrapThrows fails its use past the cipher's init, as an untested orphan key might. Dropping the
+         * key, and only that, gives the next first write a fresh key that works (review 2, test overstatement).
+         */
+        var wrapOpens = true
+        var unwrapNewThrows = false
+        var wrapThrows = false
+        var dropped = 0
+        private var wrapped: ByteArray? = null
+        private val random = SecureRandom()
+
+        val file get() = File(dir, VaultFile.NAME)
+        val cipherUses get() = calls.count { it == "wrap" || it == "unwrap" }
+
+        override fun hasKey(): Boolean {
+            calls += "hasKey"
+            return storedKey != null
+        }
+
+        override fun hasFile(): Boolean {
+            calls += "hasFile"
+            return file.exists()
+        }
+
+        override fun newKey(): ByteArray {
+            calls += "newKey"
+            return ByteArray(VaultFile.KEY_BYTES).also(random::nextBytes).also { handed += it }
+        }
+
+        override fun unwrap(): ByteArray {
+            calls += "unwrap"
+            if (unwrapFails) throw IllegalStateException("tag mismatch")
+            return checkNotNull(storedKey).copyOf().also { handed += it }
+        }
+
+        override fun wrap(key: ByteArray): String {
+            calls += "wrap"
+            if (wrapThrows) throw IllegalStateException("keystore operation failed")
+            wrapped = key.copyOf()
+            return "wrapped"
+        }
+
+        override fun unwrapNew(blob: String): ByteArray {
+            calls += "unwrapNew"
+            if (unwrapNewThrows) throw IllegalStateException("device locked")
+            val back = checkNotNull(wrapped).copyOf()
+            if (!wrapOpens) back[0] = (back[0] + 1).toByte()
+            return back.also { handed += it }
+        }
+
+        override fun dropNewKey() {
+            calls += "dropNewKey"
+            dropped++
+            // The bad key is deleted: the next first write makes a fresh one, which works.
+            wrapOpens = true
+            unwrapNewThrows = false
+            wrapThrows = false
+        }
+
+        override fun commitKeyIfAbsent(blob: String): Boolean {
+            calls += "commitKey"
+            if (raceOnCommit || storedKey != null) return false
+            storedKey = wrapped
+            return true
+        }
+
+        override fun readFile(): ByteArray? {
+            calls += "readFile"
+            if (readRunsOut) throw OutOfMemoryError("Java heap space")
+            return if (file.exists()) file.readBytes() else null
+        }
+
+        override fun writeFile(db: KeePassDatabase, key: ByteArray, copies: KeyCopies): String {
+            calls += "writeFile"
+            if (writeFails) throw IOException("disk full")
+            if (writeRunsOut) throw OutOfMemoryError("Java heap space")
+            return VaultFile.save(db, dir, key, copies)
+        }
+
+        override fun readIndex(): VaultIndex {
+            calls += "readIndex"
+            return index
+        }
+
+        override fun commitIndex(index: VaultIndex): Boolean {
+            calls += "commitIndex"
+            if (indexThrows) throw IllegalStateException("prefs")
+            if (!indexCommits) return false
+            this.index = index
+            return true
+        }
+
+        override fun removeLegacy(ids: List<String>): Boolean {
+            calls += "removeLegacy"
+            removed += ids
+            return true
+        }
+
+        override fun readDenied(): Set<String> {
+            calls += "readDenied"
+            return emptySet()
+        }
+
+        override fun commitChoices(denied: Set<String>, turnOn: TurnOnOnce?): Boolean {
+            calls += "commitChoices"
+            return true
+        }
+    }
+
+    private fun ports() = FakePorts(temp.newFolder())
+
+    private fun login(app: String = APP, username: String = "ada", legacyKey: String? = null) =
+        VaultOps.addLogin(LoginInput(title = "Mail", username = username, password = "pw-$username", app = app, legacyKey = legacyKey))
+
+    /** A first write that leaves a key, a file with one login and its index. Returns the login's id. */
+    private fun seeded(ports: FakePorts): String {
+        val id = (VaultSequence.run(ports, wrapping = true, login()) as Outcome.Done).value
+        ports.calls.clear()
+        ports.handed.clear()
+        return id
+    }
+
+    private fun fill(id: String, username: Boolean = false): (KeePassDatabase) -> OpResult<FillCheck> = { db ->
+        OpResult(fillCheck(VaultFile.views(db), id, VaultKind.Login, APP, emptySet(), VaultSwitches(), username))
+    }
+
+    private fun assertZeroed(ports: FakePorts) {
+        assertTrue("no key was handed out", ports.handed.isNotEmpty())
+        ports.handed.forEach { key -> assertTrue("a key array was left set", key.all { it == 0.toByte() }) }
+    }
+
+    @Test fun theKeyChoiceFollowsTheOrphanRules() {
+        assertEquals(VaultSequence.KeyChoice.Unwrap, VaultSequence.keyChoice(hasKey = true, hasFile = true, write = false))
+        assertEquals(VaultSequence.KeyChoice.Unwrap, VaultSequence.keyChoice(hasKey = true, hasFile = false, write = true))
+        // A file with no key cannot be opened, and a write never covers it.
+        assertEquals(VaultSequence.KeyChoice.Refused, VaultSequence.keyChoice(hasKey = false, hasFile = true, write = true))
+        assertEquals(VaultSequence.KeyChoice.Refused, VaultSequence.keyChoice(hasKey = false, hasFile = true, write = false))
+        assertEquals(VaultSequence.KeyChoice.Wrap, VaultSequence.keyChoice(hasKey = false, hasFile = false, write = true))
+        // A fill never makes a key.
+        assertEquals(VaultSequence.KeyChoice.Refused, VaultSequence.keyChoice(hasKey = false, hasFile = false, write = false))
+    }
+
+    @Test fun eachOperationUsesTheCipherOnce() {
+        val ports = ports()
+        VaultSequence.run(ports, wrapping = true, login())
+        assertEquals(1, ports.cipherUses)
+        assertEquals(listOf("wrap"), ports.calls.filter { it == "wrap" || it == "unwrap" })
+
+        ports.calls.clear()
+        val added = (VaultSequence.run(ports, wrapping = false, login(username = "bob")) as Outcome.Done).value
+        assertEquals(listOf("unwrap"), ports.calls.filter { it == "wrap" || it == "unwrap" })
+
+        ports.calls.clear()
+        val check = (VaultSequence.run(ports, wrapping = false, fill(added)) as Outcome.Done).value
+        assertTrue(check is FillCheck.Ready)
+        assertEquals(1, ports.cipherUses)
+
+        ports.calls.clear()
+        assertEquals(true, (VaultSequence.run(ports, wrapping = false, VaultOps.delete(added)) as Outcome.Done).value)
+        assertEquals(1, ports.cipherUses)
+    }
+
+    @Test fun aFirstWriteCommitsTheKeyThenTheFileThenTheIndex() {
+        val ports = ports()
+        val id = (VaultSequence.run(ports, wrapping = true, login()) as Outcome.Done).value
+        val steps = ports.calls.filter { it in setOf("newKey", "wrap", "commitKey", "writeFile", "commitIndex") }
+        assertEquals(listOf("newKey", "wrap", "commitKey", "writeFile", "commitIndex"), steps)
+        assertTrue(ports.file.exists())
+        assertEquals(VaultFile.digest(ports.file.readBytes()), ports.index.digest)
+        assertEquals(listOf(id), ports.index.entries.map { it.id })
+        assertEquals(listOf(APP), ports.index.entries.single().apps)
+        // The key it committed opens the file it wrote.
+        val opened = VaultFile.open(ports.file.readBytes(), checkNotNull(ports.storedKey), KeyCopies())
+        assertEquals(listOf(id), VaultFile.views(opened).map { it.id })
+    }
+
+    /** Review IN-03: a first write proves its wrap opens to the key before it commits, as the update does. */
+    @Test fun aFirstWriteProvesItsWrapBeforeItCommits() {
+        val ports = ports()
+        VaultSequence.run(ports, wrapping = true, login())
+        val steps = ports.calls.filter { it in setOf("newKey", "wrap", "unwrapNew", "commitKey", "writeFile") }
+        assertEquals(listOf("newKey", "wrap", "unwrapNew", "commitKey", "writeFile"), steps)
+        assertEquals(0, ports.dropped)
+        // The check's copy is zeroed with the key, and the check is not a second use of the run's cipher.
+        assertZeroed(ports)
+        assertEquals(1, ports.cipherUses)
+        // A later write unwraps the stored key and never checks a wrap.
+        ports.calls.clear()
+        VaultSequence.run(ports, wrapping = false, login(username = "bob"))
+        assertFalse("unwrapNew" in ports.calls)
+    }
+
+    /**
+     * A key an earlier try left behind, which nothing tested (a process killed between making it and its round trip,
+     * or a wipe that failed), is reused by the next first write. Its wrap is checked like any other: one that opens
+     * to another key, or does not open, commits nothing, writes nothing, and drops the key so the next first write
+     * makes and proves a fresh one.
+     */
+    @Test fun aReusedKeyWhoseWrapDoesNotOpenCommitsNothingAndIsDropped() {
+        for (throws in listOf(false, true)) {
+            val ports = ports()
+            ports.wrapOpens = throws
+            ports.unwrapNewThrows = throws
+            assertEquals(Outcome.Failed(VaultFailure.KeyRefused), VaultSequence.run(ports, wrapping = true, login()))
+            assertEquals(listOf("hasKey", "hasFile", "newKey", "wrap", "unwrapNew", "dropNewKey"), ports.calls)
+            assertEquals(1, ports.dropped)
+            assertNull(ports.storedKey)
+            assertFalse(ports.file.exists())
+            assertZeroed(ports)
+            // The next first write, on the fresh key only the drop gives it, saves: nothing here resets the fake.
+            ports.calls.clear()
+            assertTrue(VaultSequence.run(ports, wrapping = true, login()) is Outcome.Done)
+            assertTrue(ports.file.exists())
+            assertEquals(1, ports.dropped)
+        }
+        assertEquals("vault_unreadable", fillCode(VaultFailure.KeyRefused))
+    }
+
+    /**
+     * Review 2 IN-01: an orphan key whose use fails past its cipher's init makes the wrap itself throw. That drops the
+     * key too, so the next first write makes a fresh one rather than failing on it for ever.
+     */
+    @Test fun aWrapThatThrowsCommitsNothingAndDropsTheKey() {
+        val ports = ports()
+        ports.wrapThrows = true
+        assertEquals(Outcome.Failed(VaultFailure.OpError), VaultSequence.run(ports, wrapping = true, login()))
+        assertEquals(listOf("hasKey", "hasFile", "newKey", "wrap", "dropNewKey"), ports.calls)
+        assertEquals(1, ports.dropped)
+        assertNull(ports.storedKey)
+        assertFalse(ports.file.exists())
+        assertZeroed(ports)
+        ports.calls.clear()
+        assertTrue(VaultSequence.run(ports, wrapping = true, login()) is Outcome.Done)
+        assertTrue(ports.file.exists())
+        assertEquals(1, ports.dropped)
+    }
+
+    @Test fun aFirstWriteThatFindsAKeyStopsBeforeTheCipherWithNothingWritten() {
+        val ports = ports()
+        ports.storedKey = ByteArray(VaultFile.KEY_BYTES) { 7 }
+        assertEquals(Outcome.Failed(VaultFailure.KeyRace), VaultSequence.run(ports, wrapping = true, login()))
+        assertEquals(0, ports.cipherUses)
+        assertFalse("newKey" in ports.calls)
+        assertFalse("writeFile" in ports.calls)
+        assertFalse("commitIndex" in ports.calls)
+        assertFalse(ports.file.exists())
+    }
+
+    @Test fun aFirstWriteThatLosesTheKeyRaceWritesNothing() {
+        val ports = ports()
+        ports.raceOnCommit = true
+        assertEquals(Outcome.Failed(VaultFailure.KeyRace), VaultSequence.run(ports, wrapping = true, login()))
+        assertEquals(1, ports.cipherUses)
+        assertFalse("readFile" in ports.calls)
+        assertFalse("writeFile" in ports.calls)
+        assertFalse("commitIndex" in ports.calls)
+        assertFalse(ports.file.exists())
+        assertNull(ports.storedKey)
+        assertZeroed(ports)
+    }
+
+    @Test fun aFirstWriteNeverCoversAFileThatHasNoKey() {
+        val ports = ports()
+        val other = ports()
+        VaultSequence.run(other, wrapping = true, login())
+        other.file.copyTo(ports.file)
+        val before = ports.file.readBytes()
+        assertEquals(Outcome.Failed(VaultFailure.Unreadable), VaultSequence.run(ports, wrapping = true, login()))
+        assertEquals(0, ports.cipherUses)
+        assertFalse("writeFile" in ports.calls)
+        assertArrayEquals(before, ports.file.readBytes())
+    }
+
+    @Test fun aReadWithNoKeyIsUnreadable() {
+        val ports = ports()
+        assertEquals(Outcome.Failed(VaultFailure.Unreadable), VaultSequence.run(ports, wrapping = false, fill(UUID.randomUUID().toString())))
+        assertEquals(0, ports.cipherUses)
+    }
+
+    @Test fun aFailedUnwrapIsUnreadable() {
+        val ports = ports()
+        val id = seeded(ports)
+        ports.unwrapFails = true
+        assertEquals(Outcome.Failed(VaultFailure.Unreadable), VaultSequence.run(ports, wrapping = false, fill(id)))
+        assertFalse("readFile" in ports.calls)
+    }
+
+    @Test fun aKeyWithNoFileOpensAsAnEmptyVault() {
+        val ports = ports()
+        ports.storedKey = ByteArray(VaultFile.KEY_BYTES) { 3 }
+        val outcome = VaultSequence.run(ports, wrapping = false, op = { db -> OpResult(VaultFile.views(db).size) })
+        assertEquals(Outcome.Done(0), outcome)
+        assertFalse("writeFile" in ports.calls)
+        assertFalse(ports.file.exists())
+        // Its first change makes the file under the same key.
+        val id = (VaultSequence.run(ports, wrapping = false, login()) as Outcome.Done).value
+        val opened = VaultFile.open(ports.file.readBytes(), checkNotNull(ports.storedKey), KeyCopies())
+        assertEquals(listOf(id), VaultFile.views(opened).map { it.id })
+    }
+
+    private fun records(vararg ids: String) = ids.map { LegacyRecord(it, APP, VaultKind.Login, "user-$it", "secret-$it") }
+
+    private fun migration(records: List<LegacyRecord>): (KeePassDatabase) -> OpResult<Int> =
+        { db -> VaultMigration.migrate(db, records) { "Mail" } }
+
+    @Test fun aMoveRemovesItsLegacyEntriesOnlyAfterTheFileAndTheIndex() {
+        val ports = ports()
+        val ids = listOf(UUID.randomUUID().toString(), UUID.randomUUID().toString())
+        val outcome = VaultSequence.run(ports, wrapping = true, migration(records(*ids.toTypedArray())))
+        assertEquals(Outcome.Done(2), outcome)
+        val writeAt = ports.calls.indexOf("writeFile")
+        val indexAt = ports.calls.indexOf("commitIndex")
+        val removeAt = ports.calls.indexOf("removeLegacy")
+        assertTrue(writeAt in 0 until indexAt)
+        assertTrue(indexAt < removeAt)
+        assertEquals(removeAt, ports.calls.lastIndex)
+        assertEquals(listOf(ids), ports.removed)
+        assertEquals(2, ports.index.entries.size)
+    }
+
+    @Test fun nothingIsRemovedWhenTheOperationThrows() {
+        val ports = ports()
+        seeded(ports)
+        val outcome = VaultSequence.run<Int>(ports, wrapping = false, op = { throw IllegalStateException("op") })
+        assertEquals(Outcome.Failed(VaultFailure.OpError), outcome)
+        assertTrue(ports.removed.isEmpty())
+        assertFalse("writeFile" in ports.calls)
+        assertZeroed(ports)
+    }
+
+    @Test fun aRefusedWriterIsAnOperationErrorWithNothingWritten() {
+        val ports = ports()
+        seeded(ports)
+        val before = ports.file.readBytes()
+        val outcome = VaultSequence.run(ports, wrapping = false, VaultOps.addLogin(LoginInput(username = "x", app = "not a package")))
+        assertEquals(Outcome.Failed(VaultFailure.OpError), outcome)
+        assertArrayEquals(before, ports.file.readBytes())
+    }
+
+    @Test fun nothingIsRemovedWhenTheFileDoesNotOpen() {
+        val ports = ports()
+        seeded(ports)
+        ports.file.writeBytes(ByteArray(64) { 1 })
+        val outcome = VaultSequence.run(ports, wrapping = false, migration(records(UUID.randomUUID().toString())))
+        assertEquals(Outcome.Failed(VaultFailure.Unreadable), outcome)
+        assertTrue(ports.removed.isEmpty())
+        assertFalse("writeFile" in ports.calls)
+        assertZeroed(ports)
+    }
+
+    @Test fun nothingIsRemovedWhenTheFileUnderAnotherKeyDoesNotOpen() {
+        val ports = ports()
+        seeded(ports)
+        ports.storedKey = ByteArray(VaultFile.KEY_BYTES) { 9 }
+        val outcome = VaultSequence.run(ports, wrapping = false, migration(records(UUID.randomUUID().toString())))
+        assertEquals(Outcome.Failed(VaultFailure.Unreadable), outcome)
+        assertTrue(ports.removed.isEmpty())
+    }
+
+    @Test fun nothingIsRemovedWhenTheFileWriteFails() {
+        val ports = ports()
+        seeded(ports)
+        val before = ports.file.readBytes()
+        val indexBefore = ports.index
+        ports.writeFails = true
+        val outcome = VaultSequence.run(ports, wrapping = false, migration(records(UUID.randomUUID().toString())))
+        assertEquals(Outcome.Failed(VaultFailure.OpError), outcome)
+        assertTrue(ports.removed.isEmpty())
+        assertFalse("commitIndex" in ports.calls)
+        assertEquals(indexBefore, ports.index)
+        assertArrayEquals(before, ports.file.readBytes())
+    }
+
+    @Test fun aSaveTheVaultKeyCannotOpenFailsWithTheOldFileKeptAndNothingRemoved() {
+        val ports = ports()
+        seeded(ports)
+        val before = ports.file.readBytes()
+        val indexBefore = ports.index
+        val other = ByteArray(VaultFile.KEY_BYTES) { 5 }
+        val ids = listOf(UUID.randomUUID().toString())
+        // The move's database comes back with its credentials swapped, so it would save a file nothing opens.
+        val swapped: (KeePassDatabase) -> OpResult<Int> = { db ->
+            val moved = VaultMigration.migrate(db, records(*ids.toTypedArray())) { "Mail" }
+            moved.copy(changed = checkNotNull(moved.changed).modifyCredentials { Credentials.from(other.copyOf()) })
+        }
+        assertEquals(Outcome.Failed(VaultFailure.OpError), VaultSequence.run(ports, wrapping = false, swapped))
+        assertArrayEquals(before, ports.file.readBytes())
+        assertFalse(File(ports.dir, VaultFile.TEMP_NAME).exists())
+        assertFalse("commitIndex" in ports.calls)
+        assertEquals(indexBefore, ports.index)
+        assertTrue(ports.removed.isEmpty())
+        assertFalse("removeLegacy" in ports.calls)
+        // The vault key still opens the file it had.
+        VaultFile.open(ports.file.readBytes(), checkNotNull(ports.storedKey), KeyCopies())
+    }
+
+    @Test fun aMoveWhoseIndexDoesNotCommitIsDoneButKeepsItsLegacyEntries() {
+        val ports = ports()
+        seeded(ports)
+        val indexBefore = ports.index
+        ports.indexCommits = false
+        val ids = listOf(UUID.randomUUID().toString())
+        val outcome = VaultSequence.run(ports, wrapping = false, migration(records(*ids.toTypedArray())))
+        // The file holds the moved entry, so the move happened; the stale index only keeps the legacy keys.
+        assertEquals(Outcome.Done(1), outcome)
+        assertTrue(ports.removed.isEmpty())
+        assertFalse("removeLegacy" in ports.calls)
+        assertEquals(indexBefore, ports.index)
+        val opened = VaultFile.open(ports.file.readBytes(), checkNotNull(ports.storedKey), KeyCopies())
+        assertEquals(2, VaultFile.views(opened).size)
+        // The next run sees the index is from another file and rebuilds it.
+        ports.indexCommits = true
+        ports.calls.clear()
+        VaultSequence.run(ports, wrapping = false, op = { db -> OpResult(VaultFile.views(db).size) })
+        assertEquals(1, ports.calls.count { it == "commitIndex" })
+        assertEquals(VaultFile.digest(ports.file.readBytes()), ports.index.digest)
+        assertEquals(2, ports.index.entries.size)
+    }
+
+    @Test fun anAddWhoseIndexDoesNotCommitIsStillSavedOnce() {
+        val ports = ports()
+        seeded(ports)
+        ports.indexCommits = false
+        // An owner told "nothing was saved" would add it again; the file already holds it.
+        val id = (VaultSequence.run(ports, wrapping = false, login(username = "bob")) as Outcome.Done).value
+        val opened = VaultFile.open(ports.file.readBytes(), checkNotNull(ports.storedKey), KeyCopies())
+        assertEquals(1, VaultFile.views(opened).count { it.id == id })
+        assertFalse(ports.index.entries.any { it.id == id })
+        // An index commit that throws is the same.
+        ports.indexThrows = true
+        val again = VaultSequence.run(ports, wrapping = false, login(username = "cy"))
+        assertTrue(again is Outcome.Done)
+        assertEquals(3, VaultFile.views(VaultFile.open(ports.file.readBytes(), checkNotNull(ports.storedKey), KeyCopies())).size)
+    }
+
+    @Test fun nothingIsRemovedOnAKeyRace() {
+        val ports = ports()
+        seeded(ports)
+        val outcome = VaultSequence.run(ports, wrapping = true, migration(records(UUID.randomUUID().toString())))
+        assertEquals(Outcome.Failed(VaultFailure.KeyRace), outcome)
+        assertTrue(ports.removed.isEmpty())
+        assertEquals(0, ports.cipherUses)
+    }
+
+    @Test fun aRerunOfAMoveWritesNothingAndStillRemovesWhatTheFileHolds() {
+        val ports = ports()
+        val ids = listOf(UUID.randomUUID().toString(), UUID.randomUUID().toString())
+        VaultSequence.run(ports, wrapping = true, migration(records(*ids.toTypedArray())))
+        val bytes = ports.file.readBytes()
+        ports.calls.clear()
+        ports.removed.clear()
+        val outcome = VaultSequence.run(ports, wrapping = false, migration(records(*ids.toTypedArray())))
+        assertEquals(Outcome.Done(0), outcome)
+        assertFalse("writeFile" in ports.calls)
+        assertFalse("commitIndex" in ports.calls)
+        assertEquals(listOf(ids), ports.removed)
+        assertArrayEquals(bytes, ports.file.readBytes())
+    }
+
+    @Test fun runningOutOfHeapIsAnOutcomeAndNeverEscapesTheRun() {
+        val ports = ports()
+        val id = seeded(ports)
+        val before = ports.file.readBytes()
+        // Opening the file, the KDF included, runs out: the vault is unreadable on this heap.
+        ports.readRunsOut = true
+        assertEquals(Outcome.Failed(VaultFailure.Unreadable), VaultSequence.run(ports, wrapping = false, fill(id)))
+        assertZeroed(ports)
+        // The save runs out: the old file stays, with no temp file.
+        ports.readRunsOut = false
+        ports.writeRunsOut = true
+        assertEquals(Outcome.Failed(VaultFailure.OpError), VaultSequence.run(ports, wrapping = false, login(username = "bob")))
+        assertArrayEquals(before, ports.file.readBytes())
+        assertFalse(File(ports.dir, VaultFile.TEMP_NAME).exists())
+        // The store turns one that escapes anyway into the unreadable outcome, and always answers.
+        val store = File(System.getProperty("fsb.repo.root"), "android/app/src/main/java/com/fullselfbrowsing/phone/vault/VaultStore.kt")
+            .readText().substringAfter("    fun <T> run(").substringBefore("\n    }\n")
+        assertTrue(Regex("catch \\(_: OutOfMemoryError\\) \\{\\s*Outcome\\.Failed\\(VaultFailure\\.Unreadable\\)").containsMatchIn(store))
+        assertTrue(store.indexOf("main.post { done(outcome) }") > store.indexOf("OutOfMemoryError"))
+    }
+
+    @Test fun aStaleIndexIsRebuiltOnARead() {
+        val ports = ports()
+        val id = seeded(ports)
+        val good = ports.index
+        ports.index = VaultIndex("0".repeat(64), emptyList())
+        val outcome = VaultSequence.run(ports, wrapping = false, fill(id))
+        assertTrue((outcome as Outcome.Done).value is FillCheck.Ready)
+        assertEquals(1, ports.calls.count { it == "commitIndex" })
+        assertEquals(good, ports.index)
+        assertFalse("writeFile" in ports.calls)
+    }
+
+    @Test fun aMatchingIndexIsNotCommittedAgain() {
+        val ports = ports()
+        val id = seeded(ports)
+        // The index a write commits holds the file's group tree, built by groupsOf from the same database.
+        val opened = VaultFile.open(ports.file.readBytes(), checkNotNull(ports.storedKey), KeyCopies())
+        assertEquals(VaultIndex.groupsOf(opened), ports.index.groups)
+        assertTrue(ports.index.groups.isNotEmpty())
+        VaultSequence.run(ports, wrapping = false, fill(id))
+        assertFalse("commitIndex" in ports.calls)
+    }
+
+    @Test fun anIndexWithTheFilesDigestButNoGroupsIsRebuiltOnce() {
+        val ports = ports()
+        val id = seeded(ports)
+        val good = ports.index
+        // An index written before the group tree was kept: same file, same entries, no groups.
+        ports.index = good.copy(groups = emptyList())
+        val outcome = VaultSequence.run(ports, wrapping = false, op = { OpResult(Unit) })
+        assertEquals(Outcome.Done(Unit), outcome)
+        assertEquals(1, ports.calls.count { it == "commitIndex" })
+        assertFalse("writeFile" in ports.calls)
+        assertEquals(good, ports.index)
+        assertEquals(listOf(id), ports.index.entries.map { it.id })
+        // Then it matches, and is left alone.
+        ports.calls.clear()
+        VaultSequence.run(ports, wrapping = false, op = { OpResult(Unit) })
+        assertFalse("commitIndex" in ports.calls)
+    }
+
+    @Test fun anIndexLeftWithoutItsFileIsEmptied() {
+        val ports = ports()
+        seeded(ports)
+        ports.file.delete()
+        VaultSequence.run(ports, wrapping = false, op = { db -> OpResult(VaultFile.views(db).size) })
+        assertEquals(VaultIndex.EMPTY, ports.index)
+        // With no file, EMPTY is not stale, so it is not committed again.
+        ports.calls.clear()
+        VaultSequence.run(ports, wrapping = false, op = { db -> OpResult(VaultFile.views(db).size) })
+        assertFalse("commitIndex" in ports.calls)
+    }
+
+    @Test fun theKeyArrayIsZeroedOnSuccessAndOnFailure() {
+        val first = ports()
+        VaultSequence.run(first, wrapping = true, login())
+        assertZeroed(first)
+        first.handed.clear()
+        VaultSequence.run(first, wrapping = false, login(username = "bob"))
+        assertZeroed(first)
+
+        val failing = ports()
+        seeded(failing)
+        VaultSequence.run<Int>(failing, wrapping = false, op = { throw IllegalStateException("op") })
+        assertZeroed(failing)
+    }
+
+    /** The array kotpass keeps as db's key file: its masked storage, which a zeroed copy leaves all zero. */
+    private fun keptKey(db: KeePassDatabase): ByteArray {
+        val value = EncryptedValue::class.java.getDeclaredField("value").apply { isAccessible = true }
+        return value.get(checkNotNull(db.credentials.key)) as ByteArray
+    }
+
+    private fun assertAllZero(copies: KeyCopies, count: Int) {
+        assertEquals(count, copies.taken.size)
+        copies.taken.forEach { copy -> assertTrue("a key copy kotpass held was left set", copy.all { it == 0.toByte() }) }
+    }
+
+    @Test fun everyKeyCopyKotpassKeepsIsZeroedWhenTheRunEnds() {
+        // A first write: the copy the new database keeps, then the copy the save's reopen keeps.
+        val ports = ports()
+        var seen: KeePassDatabase? = null
+        val first = KeyCopies()
+        VaultSequence.run(ports, wrapping = true, { db -> seen = db; login()(db) }, first)
+        assertAllZero(first, 2)
+        assertTrue(first.taken[0] === keptKey(checkNotNull(seen)))
+        val key = checkNotNull(ports.storedKey).copyOf()
+        // The credentials the database held no longer give the key, and the file still opens under it.
+        assertFalse(checkNotNull(seen).credentials.key!!.getBinary().contentEquals(key))
+        VaultFile.open(ports.file.readBytes(), key, KeyCopies())
+
+        // A later write opens the file instead.
+        val write = KeyCopies()
+        VaultSequence.run(ports, wrapping = false, { db -> seen = db; login(username = "bob")(db) }, write)
+        assertAllZero(write, 2)
+        assertTrue(write.taken[0] === keptKey(checkNotNull(seen)))
+
+        // A read, and an operation that throws, each hand kotpass one copy.
+        val read = KeyCopies()
+        VaultSequence.run(ports, wrapping = false, { db -> seen = db; OpResult(VaultFile.views(db).size) }, read)
+        assertAllZero(read, 1)
+        assertTrue(read.taken.single() === keptKey(checkNotNull(seen)))
+        val failed = KeyCopies()
+        VaultSequence.run<Int>(ports, wrapping = false, { db -> seen = db; throw IllegalStateException("op") }, failed)
+        assertAllZero(failed, 1)
+        assertTrue(failed.taken.single() === keptKey(checkNotNull(seen)))
+        VaultFile.open(ports.file.readBytes(), key, KeyCopies())
+    }
+
+    @Test fun aDeleteOfAnIdTheFileDoesNotHoldChangesNothing() {
+        val ports = ports()
+        val id = seeded(ports)
+        val bytes = ports.file.readBytes()
+        assertEquals(Outcome.Done(false), VaultSequence.run(ports, wrapping = false, VaultOps.delete(UUID.randomUUID().toString())))
+        assertEquals(Outcome.Done(false), VaultSequence.run(ports, wrapping = false, VaultOps.delete("not-a-uuid")))
+        assertArrayEquals(bytes, ports.file.readBytes())
+        assertEquals(Outcome.Done(true), VaultSequence.run(ports, wrapping = false, VaultOps.delete(id)))
+        assertTrue(ports.index.entries.isEmpty())
+        val opened = VaultFile.open(ports.file.readBytes(), checkNotNull(ports.storedKey), KeyCopies())
+        assertTrue(VaultFile.views(opened).isEmpty())
+        // Removed for good, as FSB's delete: kotpass records it as a deleted object.
+        assertTrue(opened.content.deletedObjects.any { it.id.toString() == id })
+    }
+
+    @Test fun theStoreRunsEveryOperationOnOneThreadThroughTheSequence() {
+        val store = source("vault/VaultStore.kt")
+        assertTrue(store.contains("newSingleThreadExecutor"))
+        assertTrue(store.contains("\"fsb-vault\""))
+        assertTrue(store.contains("VaultSequence.run("))
+        assertTrue(store.contains("VaultFile.save("))
+        // The port's commit is commitFirstWrappedKey, which checks first and takes a failed commit back out of memory.
+        assertTrue(store.contains("override fun commitKeyIfAbsent(blob: String): Boolean = commitFirstWrappedKey(prefs, blob)"))
+        val commit = store.substringAfter("internal fun commitFirstWrappedKey(").substringBefore("\n}\n")
+        val contains = commit.indexOf("contains(VaultIndex.KEY)")
+        assertTrue(contains >= 0)
+        assertTrue(contains < commit.indexOf("putString(VaultIndex.KEY"))
+        for (name in listOf("vault/VaultController.kt", "shell/VaultTab.kt", "shell/VaultScreenOps.kt",
+            "shell/PinBoxes.kt", "shell/VaultCopy.kt", "shell/VaultForms.kt", "shell/VaultCards.kt", "shell/AppIcons.kt",
+            "shell/VaultTransfer.kt", "vault/VaultExport.kt")) {
+            val text = source(name)
+            for (call in listOf("VaultFile.save(", "commitKeyIfAbsent(", "removeLegacy(", ".remove(")) {
+                assertFalse("$name calls $call", text.contains(call))
+            }
+        }
+        assertFalse(source("vault/VaultSequence.kt").contains("import android."))
+        assertFalse(source("vault/VaultFillCheck.kt").contains("import android."))
+        assertFalse(source("vault/VaultMigration.kt").contains("import android."))
+    }
+
+    /**
+     * Amendment 14: a run that changed the file, and only one that ended Done, counts one change since the last
+     * export, on the vault thread; recording an export sets the date and zeroes the count in one commit.
+     */
+    @Test fun aRunThatChangedTheFileCountsOneChangeSinceTheLastExport() {
+        val store = source("vault/VaultStore.kt")
+        val run = store.substringAfter("    fun <T> run(").substringBefore("\n    }\n")
+        assertTrue(run.contains("op(db).also { changed = it.changed != null }"))
+        assertTrue(run.contains("VaultSequence.run(ports(app, authenticated), ready.wrapping, counted)"))
+        assertTrue(run.contains("if (outcome is Outcome.Done && changed) countChange(prefs(app))"))
+        // Counted before done runs, inside the executor.
+        assertTrue(run.indexOf("countChange(") in run.indexOf("executor.execute {") until run.indexOf("main.post { done(outcome) }"))
+        val count = store.substringAfter("private fun countChange(").substringBefore("\n    }\n")
+        assertTrue(count.contains("putInt(VaultIndex.BACKUP_CHANGES, changes + 1).commit()"))
+        val record = store.substringAfter("fun recordBackup(").substringBefore("\n    }\n")
+        assertTrue(record.contains("executor.execute {"))
+        assertTrue(record.contains("val left = changesLeft(prefs.getInt(VaultIndex.BACKUP_CHANGES, 0), exported)"))
+        assertTrue(record.contains("putLong(VaultIndex.BACKUP_AT, at).putInt(VaultIndex.BACKUP_CHANGES, left).commit()"))
+        // The export changes nothing, so it is never counted.
+        val export = store.substringAfter("fun export(").substringBefore("\n    }\n")
+        assertTrue(export, export.contains("OpResult(VaultExport.write(db, password, iterations))"))
+        assertFalse(export.contains("changed"))
+    }
+
+    private fun source(name: String): String =
+        File(System.getProperty("fsb.repo.root"), "android/app/src/main/java/com/fullselfbrowsing/phone/$name").readText()
+
+    private companion object {
+        const val APP = "com.example.mail"
+    }
+}

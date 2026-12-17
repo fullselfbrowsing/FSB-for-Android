@@ -1,0 +1,177 @@
+package com.fullselfbrowsing.phone.shell
+
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import com.fullselfbrowsing.phone.act.ActionExecutor
+import com.fullselfbrowsing.phone.act.HeldStart
+import com.fullselfbrowsing.phone.act.SettledWait
+import com.fullselfbrowsing.phone.record.RecordingStore
+import com.fullselfbrowsing.phone.safety.MemoryPrefs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class PhoneSettingsTest {
+    private val prefs = MemoryPrefs()
+    private val names = ArrayList<String?>()
+    private val context = object : ContextWrapper(null) {
+        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences {
+            names.add(name)
+            return prefs
+        }
+    }
+
+    @Test fun theDefaultsAreTheOnesTheOwnerApproved() {
+        val defaults = PhoneSettings()
+        assertEquals(PhoneSettings(true, 30, 256, true, 20, 720), defaults)
+        assertEquals(20_000L, defaults.approvalMs)
+        assertEquals("phone-settings", PhoneSettings.PREFS)
+    }
+
+    @Test fun thirtyDaysAnd256MbAreTheRecordingStoresOwnLimits() {
+        assertEquals(RecordingStore.MAX_AGE_MS, PhoneSettings().retentionMs)
+        assertEquals(RecordingStore.MAX_TOTAL_BYTES, PhoneSettings().storageBytes)
+        assertEquals(7L * 24 * 60 * 60 * 1000, PhoneSettings(retentionDays = 7).retentionMs)
+        assertEquals(90L * 24 * 60 * 60 * 1000, PhoneSettings(retentionDays = 90).retentionMs)
+        assertEquals(512L * 1024 * 1024, PhoneSettings(storageMb = 512).storageBytes)
+        assertEquals(10_000L, PhoneSettings(approvalSeconds = 10).approvalMs)
+    }
+
+    @Test fun nothingStoredReadsAsTheDefaults() {
+        assertEquals(PhoneSettings(), PhoneSettings.read(context))
+        assertEquals(listOf<String?>(PhoneSettings.PREFS), names.distinct())
+    }
+
+    @Test fun aSavedChoiceReadsBack() {
+        val chosen = PhoneSettings(
+            reconnect = false, retentionDays = 7, storageMb = 512,
+            volumeKill = false, approvalSeconds = 10, screenshotPx = 1080,
+        )
+        chosen.save(context)
+        assertEquals(chosen, PhoneSettings.read(context))
+        assertEquals(
+            setOf(
+                PhoneSettings.RECONNECT, PhoneSettings.RETENTION_DAYS, PhoneSettings.STORAGE_MB,
+                PhoneSettings.VOLUME_KILL, PhoneSettings.APPROVAL_SECONDS, PhoneSettings.SCREENSHOT_PX,
+            ),
+            prefs.all.keys,
+        )
+        PhoneSettings().save(context)
+        assertEquals(PhoneSettings(), PhoneSettings.read(context))
+        assertEquals(listOf<String?>(PhoneSettings.PREFS), names.distinct())
+    }
+
+    @Test fun aStoredValueOutsideItsChoicesReadsAsTheDefault() {
+        prefs.edit()
+            .putInt(PhoneSettings.APPROVAL_SECONDS, 600)
+            .putInt(PhoneSettings.RETENTION_DAYS, 45)
+            .putInt(PhoneSettings.STORAGE_MB, 1000)
+            .putInt(PhoneSettings.SCREENSHOT_PX, 999)
+            .putBoolean(PhoneSettings.RECONNECT, false)
+            .apply()
+        assertEquals(PhoneSettings(reconnect = false), PhoneSettings.read(context))
+    }
+
+    @Test fun aStoredValueOfAnotherTypeReadsAsTheDefaultForEveryKey() {
+        // Review A-WR-03: Android's prefs cast the stored object, so a string where an int belongs throws. Each key
+        // is checked on its own, with every other key holding a valid non-default choice that must survive.
+        val strict = StrictPrefs()
+        val strictContext = object : ContextWrapper(null) {
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = strict
+        }
+        val chosen = PhoneSettings(
+            reconnect = false, retentionDays = 7, storageMb = 512,
+            volumeKill = false, approvalSeconds = 10, screenshotPx = 1080,
+        )
+        val wrong = mapOf<String, (SharedPreferences.Editor) -> Unit>(
+            PhoneSettings.RECONNECT to { it.putInt(PhoneSettings.RECONNECT, 1) },
+            PhoneSettings.RETENTION_DAYS to { it.putString(PhoneSettings.RETENTION_DAYS, "7") },
+            PhoneSettings.STORAGE_MB to { it.putBoolean(PhoneSettings.STORAGE_MB, true) },
+            PhoneSettings.VOLUME_KILL to { it.putString(PhoneSettings.VOLUME_KILL, "false") },
+            PhoneSettings.APPROVAL_SECONDS to { it.putString(PhoneSettings.APPROVAL_SECONDS, "20") },
+            PhoneSettings.SCREENSHOT_PX to { it.putLong(PhoneSettings.SCREENSHOT_PX, 1080L) },
+        )
+        assertEquals(
+            setOf(
+                PhoneSettings.RECONNECT, PhoneSettings.RETENTION_DAYS, PhoneSettings.STORAGE_MB,
+                PhoneSettings.VOLUME_KILL, PhoneSettings.APPROVAL_SECONDS, PhoneSettings.SCREENSHOT_PX,
+            ),
+            wrong.keys,
+        )
+        val d = PhoneSettings()
+        for ((key, store) in wrong) {
+            chosen.save(strictContext)
+            val editor = strict.edit()
+            store(editor)
+            editor.apply()
+            // The strict store does throw for this key's own typed read, so the value below is the fallback.
+            val switch = key == PhoneSettings.RECONNECT || key == PhoneSettings.VOLUME_KILL
+            val thrown = runCatching { if (switch) strict.getBoolean(key, false) else strict.getInt(key, 0) }.exceptionOrNull()
+            assertTrue(key, thrown is ClassCastException)
+            val expected = when (key) {
+                PhoneSettings.RECONNECT -> chosen.copy(reconnect = d.reconnect)
+                PhoneSettings.RETENTION_DAYS -> chosen.copy(retentionDays = d.retentionDays)
+                PhoneSettings.STORAGE_MB -> chosen.copy(storageMb = d.storageMb)
+                PhoneSettings.VOLUME_KILL -> chosen.copy(volumeKill = d.volumeKill)
+                PhoneSettings.APPROVAL_SECONDS -> chosen.copy(approvalSeconds = d.approvalSeconds)
+                else -> chosen.copy(screenshotPx = d.screenshotPx)
+            }
+            assertEquals(key, expected, PhoneSettings.read(strictContext))
+        }
+        // Every key wrong at once reads as the defaults.
+        val all = strict.edit()
+        wrong.values.forEach { it(all) }
+        all.apply()
+        assertEquals(PhoneSettings(), PhoneSettings.read(strictContext))
+    }
+
+    @Test fun everyDefaultIsOneOfItsChoices() {
+        val d = PhoneSettings()
+        assertTrue(d.retentionDays in PhoneSettings.RETENTION_CHOICES)
+        assertTrue(d.storageMb in PhoneSettings.STORAGE_CHOICES)
+        assertTrue(d.approvalSeconds in PhoneSettings.APPROVAL_CHOICES)
+        assertTrue(d.screenshotPx in PhoneSettings.SCREENSHOT_CHOICES)
+        assertEquals(listOf(7, 30, 90), PhoneSettings.RETENTION_CHOICES)
+        assertEquals(listOf(128, 256, 512), PhoneSettings.STORAGE_CHOICES)
+        assertEquals(listOf(10, 15, 20), PhoneSettings.APPROVAL_CHOICES)
+        assertEquals(listOf(720, 1080), PhoneSettings.SCREENSHOT_CHOICES)
+    }
+
+    @Test fun everyApprovalChoiceEndsBeforeTheServerStopsWaiting() {
+        // The server waits 30 s for a held phone action (vendor/fsb/mcp/src/tools/manual.ts). An ordinary action
+        // approved at the last moment of any offered window still answers inside it: up to 1 s for the prompt to
+        // open, the service's foreground wait, the action's own longest run and the settle wait (review A-WR-02).
+        val manual = repoFile("vendor/fsb/mcp/src/tools/manual.ts").readText()
+        val match = Regex("""\? 150_000 : ([0-9_]+)""").find(manual)
+        val serverWaitMs = match?.groupValues?.get(1)?.replace("_", "")?.toLong()
+        assertEquals("the server's default wait in tools/manual.ts", 30_000L, serverWaitMs)
+        assertEquals(HeldStart.SERVER_WAIT_MS, serverWaitMs)
+        val tap = """{"id":"a","type":"mcp:execute-action","payload":{"tool":"click","params":{"ref":"e4"}}}"""
+        val run = ActionExecutor.longestRunMs(tap)
+        assertTrue(run > 0)
+        val margin = 1_000L + HeldStart.FOREGROUND_WAIT_MS + run + SettledWait.MAX_MS
+        for (seconds in PhoneSettings.APPROVAL_CHOICES) {
+            assertTrue("$seconds s", seconds * 1000L + margin <= serverWaitMs!!)
+            // The phone's own check before it starts the action agrees.
+            assertFalse("$seconds s", HeldStart.late(0L, 1_000L + seconds * 1000L, tap))
+        }
+    }
+
+    private fun repoFile(relative: String): File {
+        val root = System.getProperty("fsb.repo.root") ?: error("fsb.repo.root is not set")
+        return File(root, relative)
+    }
+
+    /**
+     * Reads as Android's SharedPreferencesImpl does, `(Integer) mMap.get(key)`: a stored value of another type throws
+     * ClassCastException. MemoryPrefs casts leniently and would hide the bug.
+     */
+    private class StrictPrefs(private val inner: MemoryPrefs = MemoryPrefs()) : SharedPreferences by inner {
+        override fun getInt(key: String?, defValue: Int): Int = (inner.all[key] as Int?) ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = (inner.all[key] as Long?) ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = (inner.all[key] as Boolean?) ?: defValue
+        override fun getString(key: String?, defValue: String?): String? = (inner.all[key] as String?) ?: defValue
+    }
+}

@@ -4,6 +4,9 @@ import com.fullselfbrowsing.phone.project.Fixture
 import com.fullselfbrowsing.phone.project.Projector
 import com.fullselfbrowsing.phone.project.RefTable
 import com.fullselfbrowsing.phone.project.UiNode
+import com.fullselfbrowsing.phone.safety.AppAccess
+import com.fullselfbrowsing.phone.safety.AppAccessStore
+import com.fullselfbrowsing.phone.safety.MemoryPrefs
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +36,11 @@ class PerceptionTest {
         val dom = perception.handle("""{"id":"1","type":"mcp:get-dom","payload":{"options":{"maxElements":10}}}""")
         assertTrue(dom.elementCount <= 10)
         assertFalse(dom.text.contains("482913"))
+        assertTrue(dom.text, dom.text.contains("\"elementId\":\"e1\",\"type\":\"textbox\""))
+        assertTrue(dom.text, dom.text.contains("\"implicitRole\":\"button\""))
+        // Every element is named by a ref the agent can act on, and the password never leaves the phone.
+        assertEquals(dom.elementCount, Regex("\"elementId\":\"e\\d+\"").findAll(dom.text).count())
+        assertFalse(dom.text.contains("s3cret-views"))
         val uncapped = perception.handle("""{"id":"2","type":"mcp:get-dom","payload":{}}""")
         assertEquals(2000, uncapped.cap)
         assertFalse(perception.projector.logSink.contains("s3cret-views"))
@@ -56,9 +64,48 @@ class PerceptionTest {
         open.handle(frame("mcp:capture-screenshot", "capture_screenshot", "{}"))
         assertEquals(0, open.captures)
         open.secure = false
-        open.packageName = "com.google.android.youtube.kids"
-        open.handle(frame("mcp:capture-screenshot", "capture_screenshot", "{}"))
-        assertEquals(0, open.captures)
+        AppAccess.use(AppAccessStore(MemoryPrefs()).apply { setMode("com.example.off", AppAccess.Mode.Off) })
+        try {
+            open.packageName = "com.example.off"
+            open.handle(frame("mcp:capture-screenshot", "capture_screenshot", "{}"))
+            assertEquals(0, open.captures)
+        } finally {
+            AppAccess.use(null)
+        }
+    }
+
+    @Test
+    fun aWindowBesideTheAppInFrontThatCannotBePaintedOutRefusesWithItsCode() {
+        // Review CR-01 of quick task 261216-600: the app in front is Auto, and another window is not.
+        val perception = perception()
+        var grabbed = 0
+        perception.captureSink = {
+            grabbed += 1
+            "jpeg"
+        }
+        perception.windowsRefusal = { "app_off" }
+        val refused = perception.handle(frame("mcp:capture-screenshot", "capture_screenshot", "{}"))
+        assertEquals("app_off", refused.errorCode)
+        assertFalse(refused.success)
+        assertEquals(0, grabbed)
+        perception.windowsRefusal = { null }
+        assertTrue(perception.handle(frame("mcp:capture-screenshot", "capture_screenshot", "{}")).success)
+        assertEquals(1, grabbed)
+    }
+
+    @Test
+    fun theAgentsScreenshotHidesTheOverlayUnlessAskedToKeepIt() {
+        // Review WR-15 of quick task 261216-0s3: the flag reaches the capture, as the extension reads it.
+        val perception = perception()
+        val asked = ArrayList<Boolean>()
+        perception.captureSink = { overlays ->
+            asked.add(overlays)
+            "jpeg"
+        }
+        perception.handle(frame("mcp:capture-screenshot", "capture_screenshot", "{}"))
+        perception.handle(frame("mcp:capture-screenshot", "capture_screenshot", """{"include_fsb_overlays":true}"""))
+        perception.handle(frame("mcp:capture-screenshot", "capture_screenshot", """{"include_fsb_overlays":false}"""))
+        assertEquals(listOf(false, true, false), asked)
     }
 
     @Test
@@ -79,6 +126,10 @@ class PerceptionTest {
         val failed = perception.handle(frame("mcp:task-status", "fail_task", "{}"))
         assertEquals("failed", failed.status)
         assertFalse(failed.success)
+        // Review WR-06 of 261216-2pi: the server reads fail_task's success:false as the task's outcome, not as a
+        // refusal to retry, only when the result names the tool.
+        assertEquals("fail_task", failed.tool)
+        assertEquals(null, failed.errorCode)
         val absent = perception.handle(frame("mcp:task-status", "get_task_status", "{}"))
         assertEquals("TOOL_ABSENT", absent.errorCode)
         assertNotEquals("TOOL_ABSENT", completed.errorCode)
@@ -92,6 +143,34 @@ class PerceptionTest {
         perception.recorder.record("com.example.messaging", "sent", "see you at 7")
         assertFalse(perception.recorder.logSink.contains("see you at 7"))
         assertFalse(perception.recorder.logSink.contains("s3cret-views"))
+    }
+
+    @Test
+    fun aRowIsReadByItsTextAndAMergedRowByItsSwitch() {
+        val title = UiNode(windowId = 1, className = "android.widget.TextView", text = "Wi-Fi calling", index = 0)
+        val summary = UiNode(windowId = 1, className = "android.widget.TextView", text = "Use Wi-Fi when mobile is weak", index = 1)
+        val toggle = UiNode(windowId = 1, className = "android.widget.Switch", checkable = true, checked = true, index = 2)
+        val row = UiNode(
+            windowId = 1, className = "android.widget.LinearLayout", clickable = true,
+            bounds = com.fullselfbrowsing.phone.project.Bounds(0, 400, 1080, 600), children = listOf(title, summary, toggle),
+        )
+        val root = UiNode(
+            windowId = 1, className = "android.widget.FrameLayout", packageName = "com.android.settings",
+            bounds = com.fullselfbrowsing.phone.project.Bounds(0, 0, 1080, 2340), children = listOf(row),
+        )
+        val refs = RefTable()
+        val perception = Perception(
+            supervisor = SafetySupervisor(),
+            projector = Projector(refs),
+            refs = refs,
+            fixture = Fixture(listOf(root), "com.android.settings", "Settings", ".SubSettings", windowId = 1),
+        )
+        val read = perception.handle(frame("mcp:read-page", "read_page", "{}"))
+        val ref = Regex("`(e\\d+): switch \"Wi-Fi calling, Use Wi-Fi when mobile is weak\" \\[checked]`").find(read.text)!!.groupValues[1]
+        val text = perception.handle(frame("mcp:execute-action", "getText", """{"ref":"$ref"}"""))
+        assertEquals("<<untrusted-content>>Wi-Fi calling, Use Wi-Fi when mobile is weak<</untrusted-content>>", text.text)
+        val checked = perception.handle(frame("mcp:execute-action", "getAttribute", """{"ref":"$ref","attribute":"checked"}"""))
+        assertEquals("<<untrusted-content>>true<</untrusted-content>>", checked.text)
     }
 
     private fun perception(): Perception {

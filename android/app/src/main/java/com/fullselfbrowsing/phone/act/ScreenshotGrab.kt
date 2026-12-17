@@ -2,60 +2,203 @@ package com.fullselfbrowsing.phone.act
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.Build
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
+import androidx.core.graphics.scale
+import com.fullselfbrowsing.phone.project.CaptureMask
+import com.fullselfbrowsing.phone.project.ShownWindows
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
 object ScreenshotGrab {
-    fun grab(service: AccessibilityService): String? {
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return null
-        val latch = CountDownLatch(1)
-        var encoded: String? = null
-        val started = try {
+    internal val gate = ScreenshotGate(
+        ScreenshotGate.intervalFor(Build.VERSION.SDK_INT), SystemClock::uptimeMillis, Thread::sleep,
+    )
+
+    /**
+     * The agent's capture. It waits out the system's screenshot interval, so a recorded still never costs it one.
+     * With [quietly], the request runs on the main thread with FSB's overlay cleared, the way the extension hides
+     * its overlays unless the agent asks for them. [mask] is read before the request and again once the picture is
+     * back: every window either read names is painted black before the picture is encoded, and a refusal from either
+     * read means no picture. [shortEdge] is the picture's short side from Settings; a smaller screen is never scaled up.
+     */
+    fun grab(
+        service: AccessibilityService,
+        quietly: (((resume: () -> Unit) -> Unit) -> Unit)? = null,
+        mask: () -> CaptureMask = { CaptureMask.NONE },
+        shortEdge: Int = ScreenshotPolicy.WIDTH,
+    ): String? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
+        val before = mask() as? CaptureMask.Paint ?: return null
+        val size = { w: Int, h: Int -> ScreenshotPolicy.agentSize(w, h, shortEdge) }
+        var shot = Shot.NONE
+        for (attempt in 0 until 3) {
+            gate.acquire()
+            val pending = Pending()
+            if (quietly == null) {
+                send(service, service.mainExecutor, size, pending::deliver)
+            } else {
+                quietly { resume ->
+                    // The request goes out once the overlay has cleared, which may be after the reserved slot.
+                    gate.stamp()
+                    send(service, direct, size) { taken ->
+                        resume()
+                        pending.deliver(taken)
+                    }
+                }
+            }
+            shot = pending.await()
+            if (!shot.tooSoon) break
+            if (attempt == 1) gate.widen()
+        }
+        val bitmap = masked(shot, before, mask()) ?: return null
+        val stream = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 70, stream)
+        bitmap.recycle()
+        return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+    }
+
+    /**
+     * The session recorder's capture. It gives way to the agent: inside the system's interval it takes nothing.
+     * [quietly] runs the request on the main thread with the live overlay cleared. [taken] is called as soon as
+     * the screen has been read, before the picture is encoded. [mask] is read as for [grab]; a refusal fails the still.
+     */
+    internal fun still(
+        service: AccessibilityService,
+        quietly: ((resume: () -> Unit) -> Unit) -> Unit,
+        taken: () -> Unit = {},
+        mask: () -> CaptureMask = { CaptureMask.NONE },
+    ): StillResult {
+        if (Looper.myLooper() == Looper.getMainLooper()) return StillResult.Skipped
+        val before = mask() as? CaptureMask.Paint ?: return StillResult.Failed
+        if (!gate.tryAcquire()) return StillResult.Skipped
+        val pending = Pending()
+        quietly { resume ->
+            gate.stamp()
+            send(service, direct, ScreenshotPolicy::stillSize) { shot ->
+                resume()
+                taken()
+                pending.deliver(shot)
+            }
+        }
+        val shot = pending.await()
+        if (shot.tooSoon) {
+            gate.widen()
+            return StillResult.Skipped
+        }
+        val bitmap = masked(shot, before, mask()) ?: return StillResult.Failed
+        val stream = ByteArrayOutputStream()
+        val encoded = bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, STILL_QUALITY, stream)
+        bitmap.recycle()
+        return if (encoded) StillResult.Shot(stream.toByteArray(), shot.width, shot.height) else StillResult.Failed
+    }
+
+    /**
+     * The picture with every window [before] and [after] name painted black, or null, with the picture recycled, when
+     * [after] refuses or the rectangles cannot be placed on it. Review CR-01 of quick task 261216-600.
+     */
+    private fun masked(shot: Shot, before: CaptureMask.Paint, after: CaptureMask): Bitmap? {
+        val bitmap = shot.bitmap ?: return null
+        val rects = (after as? CaptureMask.Paint)?.let { painted ->
+            ShownWindows.pixels((before + painted).rects, shot.width, shot.height, bitmap.width, bitmap.height)
+        }
+        if (rects == null) {
+            bitmap.recycle()
+            return null
+        }
+        if (rects.isEmpty()) return bitmap
+        val target = if (bitmap.isMutable) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        if (target !== bitmap) bitmap.recycle()
+        if (target == null) return null
+        val canvas = Canvas(target)
+        val black = Paint().apply {
+            color = Color.BLACK
+            style = Paint.Style.FILL
+        }
+        rects.forEach { canvas.drawRect(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat(), black) }
+        return target
+    }
+
+    private fun send(
+        service: AccessibilityService,
+        executor: Executor,
+        size: (Int, Int) -> Pair<Int, Int>,
+        deliver: (Shot) -> Unit,
+    ) {
+        try {
             service.takeScreenshot(
                 Display.DEFAULT_DISPLAY,
-                service.mainExecutor,
+                executor,
                 object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
-                        try {
-                            encoded = encode(screenshot)
-                        } finally {
-                            latch.countDown()
-                        }
+                        deliver(runCatching { scaled(screenshot, size) }.getOrDefault(Shot.NONE))
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        latch.countDown()
+                        deliver(Shot(null, errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT))
                     }
                 },
             )
-            true
         } catch (_: Exception) {
-            false
+            deliver(Shot.NONE)
         }
-        if (!started) return null
-        latch.await(3, TimeUnit.SECONDS)
-        return encoded
     }
 
-    private fun encode(screenshot: AccessibilityService.ScreenshotResult): String? {
+    /** The screenshot as a software bitmap at [size]'s answer for the screen's size, unscaled when that is the same. */
+    private fun scaled(screenshot: AccessibilityService.ScreenshotResult, size: (Int, Int) -> Pair<Int, Int>): Shot {
         val buffer = screenshot.hardwareBuffer
-        val hardware = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace) ?: run {
+        val hardware = try {
+            Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+        } finally {
             buffer.close()
-            return null
-        }
-        buffer.close()
+        } ?: return Shot.NONE
         val software = hardware.copy(Bitmap.Config.ARGB_8888, false) ?: hardware
         if (software !== hardware) hardware.recycle()
-        val width = ScreenshotPolicy.WIDTH
-        val height = ((software.height * (width.toFloat() / software.width.coerceAtLeast(1))).toInt()).coerceAtLeast(1)
-        val scaled = if (software.width == width) software else Bitmap.createScaledBitmap(software, width, height, true)
+        val sourceWidth = software.width
+        val sourceHeight = software.height
+        val (width, height) = size(sourceWidth, sourceHeight)
+        val scaled = if (sourceWidth == width && sourceHeight == height) software else software.scale(width, height)
         if (scaled !== software) software.recycle()
-        val stream = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 70, stream)
-        scaled.recycle()
-        return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+        return Shot(scaled, false, sourceWidth, sourceHeight)
     }
+
+    /** A screenshot, or why there is none. [width] and [height] are the screen's, before scaling. */
+    private class Shot(val bitmap: Bitmap?, val tooSoon: Boolean, val width: Int = 0, val height: Int = 0) {
+        companion object {
+            val NONE = Shot(null, false)
+        }
+    }
+
+    private class Pending {
+        private val latch = CountDownLatch(1)
+        private var shot: Shot? = null
+        private var closed = false
+
+        @Synchronized
+        fun deliver(value: Shot) {
+            // A screenshot that arrives after the wait ended has no reader.
+            if (closed) value.bitmap?.recycle() else shot = value
+            latch.countDown()
+        }
+
+        fun await(): Shot {
+            latch.await(3, TimeUnit.SECONDS)
+            return synchronized(this) {
+                closed = true
+                shot ?: Shot.NONE
+            }
+        }
+    }
+
+    /** The recorder copies and scales on the thread that delivers the screenshot, not on the main thread. */
+    private val direct = Executor { it.run() }
+    private const val STILL_QUALITY = 60
 }

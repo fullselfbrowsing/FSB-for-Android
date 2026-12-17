@@ -1,5 +1,25 @@
 # Upstream
 
-Pinned commit: 39dc1941b3bfc28ce796c2fc23470765ae4c55e8
+Pinned commit: 83b9b3bae898441ee134af7b9fc4cafd6fc0e512
+
+Version: fsb-mcp-server 1.0.0
+
+Source:
+- This pin is the head of upstream pull request 212, "fix(extension): keep agent tabs working in the background", on branch `LakshmanTurlapati/lakshmanturlapati/investigate-background-tab-issue`.
+- It was taken on 2026-12-15 at the owner's request. The pull request was open and not yet merged into `main`, and npm `latest` was still 0.95.0.
+- The pull request's base is the previous pin, so this tree is that pin plus the pull request's changes.
+- When the pull request merges, vendor again from `main`.
+
+Previous pins:
+- 1a9abc52db57d1365b9d6318aa908f20d24afc82: fsb-mcp-server 0.95.0, `main` on 2026-12-10.
+- Before that, 39dc1941b3bfc28ce796c2fc23470765ae4c55e8: fsb-mcp-server 0.11.5.
+
+`mcp/` (except `mcp/build/`, which is built here), `scripts/`, and `extension/ai/tool-definitions.js` are copies of the pinned commit. `mcp/src/phone/`, `mcp/src/lan-listener.ts`, and `mcp/test/` are ours. The relay that `mcp/src/relay/` held was removed on 2026-12-15, with the `remotes[]` entry it had added to `mcp/server.json`.
+
+`mcp/src/bridge.ts` gained the phone client stamp on 2026-12-16 (quick task 261216-9nc): each agent's place against a phone keeps FSB's label for its MCP client (`AgentPlace.client`, from the clientInfo of `agent:register`), and every frame the agent sends a phone carries it as the top-level `client`. An agent that registers again without a client FSB knows keeps the label it had.
+
+`android/app/src/main/assets/mcp-pricing-data.json` is upstream `extension/utils/mcp-pricing-data.json` at the pinned commit (sha256 082ec7a979d838907ac217578ea766204dbfb60fe1f14c8d166485a14dafcb12, the same bytes as `mcp/data/mcp-pricing-data.json`), with one `client_default_model` key removed: the second `OpenClaw` key, whose name ends in an emoji character, because the owner's rule is no emoji. The key it duplicated, `OpenClaw`, maps to the same model and stays. Nothing else is changed. `mcp/data/mcp-pricing-data.json` itself is unchanged.
+
+The files under `skills/fsb/` (`SKILL.md`, `USAGE.md`, `.mcp.json`, `.claude-plugin/plugin.json`, and `references/*.md`) were fetched read-only at the pinned commit. The build's last step, `scripts/stage-claude-skill.mjs`, reads them. No other path of that directory is vendored.
 
 Do not push this tree to fullselfbrowsing/FSB.

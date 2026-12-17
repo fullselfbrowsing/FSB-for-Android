@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Whole architecture
-current_phase: 2
-current_phase_name: Hub seam
-status: gaps_found
-stopped_at: Milestone audit reopened LAN, provider-backed relay tasks, and FCM wiring
-last_updated: 2026-12-11T09:15:38.606264Z
-last_activity: 2026-12-11 -- v1.0 integration audit completed with gaps
+current_phase: 10
+current_phase_name: One server
+status: verifying
+stopped_at: Phase 10 verification human_needed, awaiting the owner; vendored server on upstream PR 212 (1.0.0) since quick task 261215-udk; qrcode bundled for the Chrome helper by quick task 261215-uvm; remote phone and phone task runner dropped by quick task 261215-v1r; pairing scanner fixed for the Wi-Fi QR by quick task 261215-vs5 and paired on the owner's phone; overlay made to follow the extension's visual session by quick task 261215-wu5 and checked on the owner's phone; screenshots allowed on every app screen but the vault by quick task 261216-0bo, not yet checked on a phone; overlay motion copied 1:1 from the extension and the pill made draggable by quick task 261216-10h, spun twice on the owner's phone, its edge bead dropped, and the spawn pop and glow fade-in made to start on their first frame on screen, that last fix installed but not yet seen on the phone
+last_updated: "2026-12-16T10:03:16.000Z"
+last_activity: 2026-12-16 -- Quick tasks 261216-pn4 (every app Auto, no blocked apps) and 261216-pn6 (fills like FSB, fingerprint only at the Vault tab)
 progress:
-  total_phases: 7
-  completed_phases: 5
-  total_plans: 27
-  completed_plans: 27
-  percent: 71
+  total_phases: 10
+  completed_phases: 9
+  total_plans: 40
+  completed_plans: 40
+  percent: 90
 ---
 
 # Project State
@@ -23,25 +23,25 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A coding agent completes a real cross-app task on the user's own Android phone over the existing FSB MCP contract, with the accessibility tree as the snapshot and the agent's round trip as the slow part.
-**Current focus:** Phase 2 — Hub seam
+**Current focus:** Phase 10 — One server
 
 ## Current Position
 
-Phase: 2 of 7 (Hub seam)
-Plan: 3/3 complete
-Status: Integration gaps
-Last activity: 2026-12-11
-Progress: [███████░░░] 71%
+Phase: 10 (One server) — VERIFYING
+Plan: 7 of 7
+Status: Phases 1 to 9 are complete. Phase 10's seven plans are executed, the deep code review and its fixes applied (10-REVIEW.md, 10-REVIEW-FIX.md, 10-REVIEW-2.md, 10-REVIEW-FIX-2.md), and verification is human_needed (10-VERIFICATION.md). Eight by-hand checks are in 10-HUMAN-UAT.md. The phase is not marked complete until the owner approves. Phase 9 and Phase 10 were built at the same time in two workspaces and merged by quick task 261212-li5. The milestone stays open on the audit gaps.
+Last activity: 2026-12-16 - Completed quick tasks 261216-pn4 and 261216-pn6: every app is Auto out of the box and no app in front stops the agent, with the permission controller and the package installer behind the on-phone approval; fills ask for no fingerprint, logins fill silently, cards keep their sheet, and the vault key works only while the phone is unlocked; device checks pending
+Progress: [█████████░] 90%
 
-**Current Phase:** 2
-**Current Phase Name:** Hub seam
-**Total Phases:** 7
+**Current Phase:** 10
+**Current Phase Name:** One server
+**Total Phases:** 10
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 27
+- Total plans completed: 40
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -57,22 +57,81 @@ Progress: [███████░░░] 71%
 | 5 | 2 | - | - |
 | 6 | 2 | - | - |
 | 7 | 2 | - | - |
+| 8 | 3 | - | - |
+| 9 | 3 | - | - |
+| 10 | 7 | - | - |
 
 **Recent Trend:**
 
 - Last 5 plans: —
 - Trend: —
 
+| Phase 08 P01 | 13min | 3 tasks | 12 files |
+| Phase 08 P02 | 10min | 3 tasks | 14 files |
+| Phase 08 P03 | 9min | 3 tasks | 7 files |
+| Phase 10 P01 | 30min | 4 tasks | 108 files |
+| Phase 10 P02 | 37min | 3 tasks | 6 files |
+| Phase 10 P03 | 46min | 3 tasks | 5 files |
+| Phase 10 P04 | 33min | 3 tasks | 14 files |
+| Phase 10 P05 | 65min | 3 tasks | 13 files |
+| Phase 10 P06 | 43min | 4 tasks | 16 files |
+| Phase 10 P07 | 66min | 4 tasks | 33 files |
+
 ## Accumulated Context
 
 ### Decisions
 
-- Milestone v1.0 covers the whole architecture. There is no v2. Do not drop the remote phone, parity, or distribution.
+- Milestone v1.0 covers the whole architecture except the remote phone and a task runner on the phone, which the owner dropped on 2026-12-15 (quick task 261215-v1r). There is no v2. Do not drop parity or distribution.
 - Mode is YOLO. Do not stop for grey areas, plan approval, or checks only the owner can perform. Take the recommended decision.
-- Log device gaps (Pixel, Samsung, a logged-in third-party app) and Fly-credential gaps, then continue. Do not delete the requirement.
+- Log device gaps (Pixel, Samsung, a logged-in third-party app), then continue. Do not delete the requirement.
 - Do not push or open a pull request to fullselfbrowsing/FSB. All code stays in this repository.
 - Design source is FSB PR #173, "While We Were Here." Tokens only. Not that PR's product behavior.
-- Relay is the existing Fly app fsb-server. Do not create a Fly app. This run does not fly deploy.
+- [Phase 10]: Plan 10-01: the vendored server is fsb-mcp-server 0.95.0 at 1a9abc52. The SDK pin the boundary check and the relay harness enforce is 1.32.2. bridge.ts is upstream text plus two stand-ins, and no phone can attach until plans 10-02 to 10-04 land.
+- [Phase 10]: Until plan 10-03 lands, run the vendored suite with --test-force-exit. A red test in lan-listener.test.ts leaves a hub open and the runner otherwise never returns. The red tests are listed by name in 10-01-SUMMARY.md.
+- [Phase 10]: OS-BASE and OS-DIFF stay open after plan 10-01. Later plans share both, and they are closed at the end of the phase.
+- [Phase 10]: Plan 10-02: an authenticated phone socket is a slot of kind android in upstream's slots map, created only by _attachDevice in bridge.ts. It is never the default target, may send only answers and its own ping, and sits outside the extension pin. Sending to it is plan 10-03.
+- [Phase 10]: A phone holds one of upstream's 16 browser slots. A phone that holds no slot is turned away with 1013 when slots plus extensions not yet named reach 16, the count the extension gate uses, so the hub never holds more browsers than a relay's roster lists.
+- [Phase 10]: After plan 10-02 the vendored suite is 110 entries, 98 pass, 12 fail, all on the planned red list in 10-02-SUMMARY.md. It still needs --test-force-exit until plan 10-03. OS-SLOT and OS-DIFF stay open: plans 10-03 to 10-06 share them.
+- [Phase 10]: Plan 10-03: every frame on its way to a phone passes one step in bridge.ts (_preparePhoneSend): the binding is re-read, the payload is narrowed, and the server stamps the device. The bridge answers agent:register for a phone itself, claims the agent against the cap, and the phone is never sent that frame. Claims end when the slot closes.
+- [Phase 10]: A phone on this process's Wi-Fi listener is listed and reached in every bridge mode: hub, relay of any hub, disconnected, attached before connect resolves, and after a promotion with no extension. Known limits: a call in flight to it is rejected when the hub connection drops or the process leaves hub mode, and behind a hub that sends no roster the roster is that phone alone.
+- [Phase 10]: A phone's answer is routed only when a recorded route names that phone for that id, in every mode, and a hub frame cannot settle a call to a phone its relay holds. bridge.ts differs from upstream 0.95.0 by 14 changed lines.
+- [Phase 10]: After plan 10-03 the vendored suite is 156 entries, 150 pass, 6 fail, all closed by plan 10-04 and named in 10-03-SUMMARY.md. It returns without --test-force-exit. OS-SLOT, OS-RELAY, and OS-DIFF stay unchecked: OS-RELAY holds at the bridge level, no later plan lists it, and it needs checking off once plans 10-04 and 10-05 give it a tool-level path.
+- [Phase 10]: Plan 10-04: a tool call routed to a phone is shaped or refused by one hook (phoneHook in phone/adapt.ts) called in both routed senders of agent-bridge.ts straight after the call is given its browser. It runs before the session registers, so a refused call sends nothing, not even agent:register, and does not move the session. agent-bridge.ts differs from upstream 0.95.0 by 12 added lines and runtime.ts by 2.
+- [Phase 10]: Browser-only tools, the task runner, settings, and any message type the phone does not serve are refused with TOOL_NOT_ON_PHONE, the name of the tool, and a hint. Arguments that fit the upstream tool and not the phone (refresh-poll watches, a vault fill with no id or no ref, a site guide with no domain) are refused as invalid_arguments. The back tool is gone from the allowlist; go_back is the tool.
+- [Phase 10]: fill_credential takes optional ref and username_ref and use_payment_method takes optional ref, for a phone only. The phone is sent exactly credential_id and ref (and username_ref when given). phoneHook removes those keys from a vault fill on every route that is not a phone, so a browser receives the keys upstream sends and never a ref.
+- [Phase 10]: After plan 10-04 the vendored suite is 207 tests, 207 pass, 0 fail, 0 cancelled, 0 skipped, and returns without --test-force-exit, so any failure from here is new. The one red test in the repository is deploy/fsb-server/test/long-action.test.ts (plan 10-06). scripts/check-lan-interop.mjs was updated and not run; plan 10-06 runs it. OS-SLOT, OS-REFUSE, and OS-ADAPT are checked off. OS-DIFF and OS-RELAY stay open for plans 10-05 and 10-06.
+- [Phase 10]: Plan 10-05: list_browsers and the Wi-Fi listener rule read the pairing file through readPhonePairings in bridge-auth.ts, which keeps no session for the process and returns no credential, because readBridgeAuthState makes a process keep the first session it reads. A connected phone's entry is built from fixed keys, with five fields copied from its mcp:get-diagnostics reply after checks; a paired phone that is away is in otherDevices.
+- [Phase 10]: Plan 10-05: the Wi-Fi listener starts in the stdio server process only. startPhoneLanWhenNeeded opens it for a phone pairing that has not run out or a Wi-Fi code that is still good, and otherwise watches bridge-auth.json with fs.watchFile at one second and persistent false; --no-lan opens and watches nothing. The HTTP mode opens it only when pair_phone is called there for Wi-Fi. --phone on the server is one stderr line and nothing else.
+- [Phase 10]: Plan 10-05: pair_phone learns its code was used through onPairingTokenConsumed in the same process; a timer one second after the code runs out removes the image when the code was used through another process. One chat-issued code is live at a time, calls take turns, and adb is given 15 seconds.
+- [Phase 10]: Plan 10-05: pair_phone is registered in runtime.ts on the line after createServer and before annotateTools, and updates its own handle after registering, so tools/annotations.ts stays upstream's text and no stderr line about a missing annotation entry is written. runtime.ts differs from upstream by four added lines.
+- [Phase 10]: Plan 10-05: the phone-only hint in list_browsers is given only when the session is in no browser; a session tied to a browser that is away keeps upstream's sentence.
+- [Phase 10]: After plan 10-05 the vendored suite is 279 tests, 279 pass, 0 fail, 0 cancelled, 0 skipped, and returns without --test-force-exit. OS-LIST, OS-PAIR, OS-LAN-START, and OS-NOFLAG are checked off. OS-DIFF holds and stays open for plan 10-06. OS-RELAY stays open: a second server listing and reaching the phone is shown with the tools, a phone held by this process behind a stock hub is shown at the bridge level only, and no remaining plan lists it.
+- [Phase 10]: Plan 10-06: the app answers mcp:get-diagnostics at the head of the phone tool chain with six fixed keys (kind, model, appVersion, foregroundPackage, foregroundLabel, windowCount) and no screen content, refuses with observation_unavailable while recording is blocked, takes recents and keycode_app_switch behind the protected-surface guard, and names fsb-mcp-server pair --phone and asking the agent on the pairing screen. BridgeClient.kt, GestureSink.kt, and the manifest are untouched.
+- [Phase 10]: Plan 10-06: OS-DIFF and OS-PHONE are marked complete. OS-PHONE rests on JVM unit tests and source-text checks for the service function and the platform recents call; nothing was run on a phone and the by-hand check is logged in android/DEVICE-GAP.md.
+- [Phase 10]: Plan 10-06: OS-BASE is left open. Its third sentence, stock browser behaviour unchanged, has a counterexample: this build's readBridgeAuthState keeps the first bridge session a process reads, where upstream's returns what the file holds. The reason is written under the requirement in REQUIREMENTS.md.
+- [Phase 10]: Plan 10-06: OS-RELAY is left open. Its first sentence is shown through the tools in one test process. Its second names a stock FSB server and none was run; upstream accepts bridge-auth.json only with exactly five keys, so with one home directory a stock server rejects the file once a phone is paired. phone-held-tools.test.ts shows the part that needs no stock server: a server that does not own the hub port lists and reaches its own Wi-Fi phone through the registered tools.
+- [Phase 10]: After plan 10-06 the full run is: vendored suite 281 tests, 281 pass; relay harness 34 of 34; Gradle 117 tests, 116 pass, 1 skipped by design (LanInteropTest); lint, the boundary check and its self-test, check-forbidden, and scripts/check-lan-interop.mjs all exit 0. The interop script ran the Kotlin client on the JVM against the real listener on the one-server build.
+- [Phase 10]: Plan 10-06: all six plans of Phase 10 are executed and the phase is not marked complete. The code review and the phase verification are still to come, with the session write-back, the shared state file, and the two open requirements as their inputs.
+- [Phase 10]: Plan 10-07: phone bindings, pairing codes, and the agent cap live in ~/.fsb/phone-auth.json (directory 0700, file 0600, replaced by rename), read and written by phone/phone-auth.ts alone. No phone path writes ~/.fsb/bridge-auth.json, and bridge-auth.ts and native-host/bootstrap.ts are byte-equal to upstream 0.95.0 again. The session a process kept, its write-back, and memoryTokens are removed.
+- [Phase 10]: Plan 10-07: a one-time move takes phone keys an earlier build left in bridge-auth.json into phone-auth.json and rewrites the shared file with upstream's five keys and the same values. main() in index.ts calls it directly after parseArgs and before the command dispatch, so a serve or http start does not replace the browser session; every phone-state read runs it lazily first in a process that does not start in main(). index.ts gains 5 added lines and no changed one.
+- [Phase 10]: Plan 10-07: the stdio server watches phone-auth.json, not bridge-auth.json. The binding check before a send, the Wi-Fi listener's secret lookup, the code store, and the agent cap read the phone file. Upstream's text refuses a device origin in four places, so no refusal of this build's own was kept.
+- [Phase 10]: Plan 10-07: OS-BASE and OS-RELAY are ticked by the evidence rule in the plan. The OS-RELAY tick covers a phone on this process's Wi-Fi listener; a phone on the cable cannot attach while a stock server owns port 7225; a stock hub is represented by a stand-in hub and by upstream's own state functions. No real stock FSB server was run, and the by-hand step is in android/DEVICE-GAP.md.
+- [Phase 10]: Plan 10-07: known limits recorded in docs/android-distribution.md: a stock serve or http start on a shared file that still holds phone keys writes a new session, and a stock stdio start writes nothing; a process of an earlier build keeps phone state in the shared file; install leaves an intact browser helper at the same version as it is; and a phone file that cannot be written at start stops the move, after which a serve or http start rotates the session as upstream does.
+- [Phase 10]: After plan 10-07 the full run is: vendored suite 321 tests, 321 pass, 0 fail, 0 cancelled, 0 skipped; relay harness 34 of 34; the build, the boundary check and its self-test, check-forbidden, and scripts/check-lan-interop.mjs all exit 0. The Gradle counts from plan 10-06 stand because no file under android/app changed.
+- [Phase 10]: Plan 10-07: all seven plans of Phase 10 are executed and the phase is not marked complete. The code review and the phase verification are still to come, with phone-auth.ts, the start call in index.ts, and the known limits as their inputs.
+- [Quick 261215-udk]: At the owner's request on 2026-12-15, vendor/fsb follows the head of upstream PR 212, fsb-mcp-server 1.0.0 at 83b9b3bae898441ee134af7b9fc4cafd6fc0e512. The pull request is open, and its base is the 0.95.0 pin 1a9abc52. Pins are unchanged. Upstream files without phone edits are byte-equal to that head. Vendor again from main once PR 212 merges.
+- [Quick 261215-uvm]: Every dependency of the vendored server is bundled, as upstream's Chrome helper installer requires. qrcode, the phone work's one added dependency, joined bundleDependencies, and native-host/runtime-integrity.json is regenerated from the lock with upstream's rule. test/phone-packaging.test.ts holds the package to the contract; FSB_WRITE_RUNTIME_INTEGRITY=1 regenerates the file.
+- [Quick 261215-v1r]: On 2026-12-15 the owner dropped the remote phone ("we are not doing relay server at all") and the task runner on the phone ("there will be no autopilot on the App"), and chose to remove the code. A phone pairs over the USB cable or the same Wi-Fi only. A pairing code, a pending code, or a saved binding that names any other purpose or address is refused; a saved one is deleted at start-up and before a reconnect, and never dialled. run_task, stop_task and get_task_status are refused on every phone: TOOL_ABSENT from the app, TOOL_NOT_ON_PHONE from the server, which sends nothing. deploy/fsb-server, vendor/fsb/mcp/src/relay, the remotes[] entry in server.json, the app's WakePolicy and docs/hardening/dumb-pipe.md are removed. There is no relay: do not create a Fly app, add routes to fsb-server, or deploy. The Fly app itself, upstream's browser autopilot, and Phase 10's local hub relay are unchanged.
+
+### Roadmap Evolution
+
+- Phase 8 added: Wi-Fi pairing. Closes TS-LAN with a TLS listener the phone pins by certificate fingerprint, a Wi-Fi QR from pair --phone, and the Android allowlist for a private wss:// dial.
+- Phase 8 decisions (2026-12-11): the Wi-Fi listener is on port 7227, because 7226 is the server's own HTTP and native host port. The certificate comes from an encoder in the vendored server, with no new dependency. When the computer's address changes the phone asks for a fresh code; there is no discovery.
+- Phase 9 added: Session playback. Replaces the Phase 6 action replay with look-only playback on the phone: a still at every agent action from the accessibility screenshot capability, and FSB's overlay drawn again by the player at the display's frame rate.
+- Phase 9 decisions (2026-12-11): the owner rejected screen video because MediaProjection needs a consent tap per session, and set two conditions for keeping the feature: no permission prompt when recording, and overlay animation at 30 fps or better. Recordings stay on the phone; chat apps are recorded; playback is on the phone only.
+- Phase 9 outcome (2026-12-11): no prompt holds by construction. The 30 fps condition is designed for and unmeasured, because no device was available; RD-PLAYBACK-FPS stays open until `adb shell dumpsys gfxinfo` is read during playback on a phone. The review excluded recordings from backup and phone-to-phone transfer.
+- Phase 10 added: One server. The vendored server moves to upstream 0.95.0, a paired phone becomes a third browser kind (android) chosen with the browser argument, the running server takes no phone flag, and pair_phone shows the pairing QR as an image in chat.
+- Phase 9 and Phase 10 were built at the same time, Phase 9 in the bilbao workspace and Phase 10 in the st-johns workspace, both from the end of Phase 8. Quick task 261212-li5 merged Phase 10 into the Phase 9 branch on 2026-12-12. On the merged server, get_session_replay and replay_session are listed for browsers and refused on a phone with TOOL_NOT_ON_PHONE and a hint.
 
 ### Pending Todos
 
@@ -80,7 +139,53 @@ None yet.
 
 ### Blockers/Concerns
 
-The v1.0 audit found incomplete production LAN, provider-backed task execution, and FCM wiring. Device and Fly account gaps are recorded separately. See .planning/v1.0-MILESTONE-AUDIT.md.
+Resolved in quick task 261215-v1r: the v1.0 audit's two open items, provider-backed task execution and FCM wiring, are closed by dropping them, not by building them. The owner dropped the remote phone and the task runner on the phone on 2026-12-15, so RD-LONGACTION, TOOL-A16, TOOL-A17 and TOOL-A18 are refusals, and RD-FCM is out of scope with the other seven remote-phone rows. Production LAN closed in Phase 8 on automated and desktop interop evidence; on-device acceptance is open. Device gaps are recorded separately. See .planning/v1.0-MILESTONE-AUDIT.md.
+
+Resolved in plan 10-07: phone state and a browser FSB install no longer share ~/.fsb/bridge-auth.json. Phone bindings, pairing codes, and the agent cap are in ~/.fsb/phone-auth.json, and no phone path writes the shared file, which keeps upstream's five keys. The problem was present since Phase 2 and found in Phase 8. A shared file that still holds phone keys from an earlier build is moved once, at the start of the next command of this build. What remains is recorded as known limits in docs/android-distribution.md: a stock serve or http start that reaches such a file before this build has run once writes a new session, a process of an earlier build keeps phone state in the shared file until it is stopped, and a phone file that cannot be written at start stops the move. No real stock FSB server was run; the by-hand step is in android/DEVICE-GAP.md.
+
+The signed release candidate in .context/release/ predates Phases 8 to 10 and quick task 261215-v1r. It needs a rebuild to carry Wi-Fi pairing, session playback, the one-server app changes (the mcp:get-diagnostics answer, the recents key, and the pairing copy), and the refusal of relay pairing codes and saved relay bindings.
+
+RD-PLAYBACK-FPS is unmeasured: session playback's overlay frame rate, the owner's condition for keeping the feature, needs a phone. The six manual checks are in .planning/phases/09-session-playback/09-VALIDATION.md and android/DEVICE-GAP.md.
+
+Resolved in quick task 261214-f7j: the pairing binding, a pending pairing code, and the vault entries are kept out of cloud backup and phone-to-phone transfer, beside the session recordings. The owner's answer on 2026-12-14 was "whichever is easy". Excluding them was chosen because a binding names one phone, and the vault's Keystore key never leaves the phone it was made on. A new phone pairs again with a fresh code. Whether a manufacturer's transfer tool honours the rules needs two phones and is in android/DEVICE-GAP.md.
+
+Resolved in plan 10-07: a running server no longer keeps the first bridge session it reads, and nothing writes one back. This was found in plan 10-05. bridge-auth.ts is byte-equal to upstream 0.95.0, and persist in phone/pair-qr.ts writes the phone file only, so a pair --reset made while a server runs is not undone when that server pairs a phone or when pair_phone issues or cancels a code. Shown by shared-file.test.ts 'a session another process stores later is the one the running hub sees, and phone pairing leaves it in the file'. See .planning/phases/10-one-server/deferred-items.md, items 1 and 6.
+
+For the Phase 10 code review and verification, after plan 10-07: OS-BASE and OS-RELAY, which plan 10-06 left open, are ticked by the evidence rule in 10-07-PLAN.md, with the evidence and what was not run under each in REQUIREMENTS.md. The OS-RELAY tick covers a phone on this process's Wi-Fi listener; a phone on the cable cannot attach while a stock server owns port 7225, and a stock hub is represented by a stand-in hub and by upstream's own state functions. Nothing in Phase 10 was run on a phone, from a real MCP client, or beside a real stock FSB server; the by-hand steps are in android/DEVICE-GAP.md. The progress handlers count Phase 10 as complete because all seven plans have summaries: in plan 10-07 they ticked the Phase 10 line in ROADMAP.md, set its table row to Complete, and raised completed_phases to 9, and each was set back. The phase is not marked complete here: completed_phases leaves Phase 10 out until the owner approves it, which after the merge with Phase 9 (quick task 261212-li5) is 9 of 10.
+
+Since quick task 261215-udk the vendored server is the head of an open upstream pull request (PR 212, 1.0.0), not a main commit. If the pull request changes before it merges, the vendored copy is behind it. Once it merges, vendor again from main so the owner's later diff is against a published version.
+
+A re-vendor brings back upstream's runtime-integrity.json and bundle list without qrcode, and the Chrome helper then refuses the build with invalid-source-package. test/phone-packaging.test.ts fails until qrcode is back in bundleDependencies (then npm install --package-lock-only) and FSB_WRITE_RUNTIME_INTEGRITY=1 regenerates the file (quick task 261215-uvm).
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261211-huo | Fix three review findings: camera settings stop, onDestroy recording order, pill bounce | 2026-12-11 | 5874939, c4330ce, fc4b8df | [261211-huo-fix-three-review-findings-camera-setting](./quick/261211-huo-fix-three-review-findings-camera-setting/) |
+| 261212-li5 | Merge Phase 10 (one server) into this branch; name the replay tools in a phone's refusal | 2026-12-12 | cbc9bbe, 5e4b307, 1f25ed8 | [261212-li5-merge-phase-10-one-server-into-this-bran](./quick/261212-li5-merge-phase-10-one-server-into-this-bran/) |
+| 261214-f7j | Keep the pairing binding, the pending pairing code and the vault entries out of backup and phone-to-phone transfer | 2026-12-14 | 852aea7 | [261214-f7j-keep-the-pairing-binding-the-pending-pai](./quick/261214-f7j-keep-the-pairing-binding-the-pending-pai/) |
+| 261215-udk | Vendor the MCP server from upstream PR 212 (fsb-mcp-server 1.0.0), keeping the phone changes | 2026-12-15 | 9fa0919, d5f3c19, 9c89295 | [261215-udk-vendor-the-mcp-server-from-upstream-pr-2](./quick/261215-udk-vendor-the-mcp-server-from-upstream-pr-2/) |
+| 261215-uvm | Bundle qrcode in the vendored MCP server so the Chrome helper installs from this build | 2026-12-15 | 9d40f35, 67a5bb2 | [261215-uvm-bundle-qrcode-in-the-vendored-mcp-server](./quick/261215-uvm-bundle-qrcode-in-the-vendored-mcp-server/) |
+| 261215-v1r | Drop the remote phone and the phone task runner, and remove their code | 2026-12-15 | 16472c5, 1ab9add | [261215-v1r-drop-the-remote-phone-and-the-phone-task](./quick/261215-v1r-drop-the-remote-phone-and-the-phone-task/) |
+| 261215-vs5 | Make the pairing scanner read the Wi-Fi pairing QR | 2026-12-15 | f36aafd, 1ddcea3 | [261215-vs5-make-the-pairing-scanner-read-the-wi-fi-](./quick/261215-vs5-make-the-pairing-scanner-read-the-wi-fi-/) |
+| 261215-wu5 | Make the phone overlay behave like the Chrome extension | 2026-12-15 | f9e7221 | [261215-wu5-make-the-phone-overlay-behave-like-the-c](./quick/261215-wu5-make-the-phone-overlay-behave-like-the-c/) |
+| 261216-0bo | Allow regular screenshots inside the phone app, except the vault | 2026-12-16 | 9d6e103, 841aca5 | [261216-0bo-allow-regular-screenshots-inside-the-pho](./quick/261216-0bo-allow-regular-screenshots-inside-the-pho/) |
+| 261216-0kd | Make a phone on this Mac reachable from every agent: the phone listeners belong to the hub | 2026-12-16 | 9c9191b, 28a8391 | [261216-0kd-make-a-phone-on-this-mac-reachable-from-](./quick/261216-0kd-make-a-phone-on-this-mac-reachable-from-/) |
+| 261216-27v | Write a README drafted like FSB's main README | 2026-12-16 | 3fe49bb | [261216-27v-write-a-readme-in-the-style-of-fsb-s-mai](./quick/261216-27v-write-a-readme-in-the-style-of-fsb-s-mai/) |
+| 261216-10h | Match the phone overlay's motion 1:1 with the extension, and let the pill be dragged between the top and the bottom; then Chrome's edge glow alone, and the spins' spawn-pop, sweep and first-frame fixes | 2026-12-16 | bdbdea3, 79afdbe, b2e65ac, 1917b4b, 59e1e69, 29c4be4, 4d2d7a5, 70565b1, 5f20954, cd4c5c8, 12249cf, 48b9f8e | [261216-10h-match-the-phone-overlay-s-motion-1-1-wit](./quick/261216-10h-match-the-phone-overlay-s-motion-1-1-wit/) |
+| 261216-0id | Make the phone snapshot match FSB's grammar: only lines that matter, state flags, unique refs, a stale-ref sentence, and a scroll header that reads the list | 2026-12-16 | 4bec18f, fd9bf6b, 62b9d83, 881db77, 8cdc7be, a30d613 | [261216-0id-make-the-phone-snapshot-match-fsb-s-snap](./quick/261216-0id-make-the-phone-snapshot-match-fsb-s-snap/) |
+| 261216-0s3 | Make phone actions do what they say and report what changed: the list in front scrolls, gestures are awaited, the settle wait catches late changes, and the change report is real | 2026-12-16 | b14ba35, 8579260, 14f440f, de98489, 706029c | [261216-0s3-make-phone-actions-do-what-they-say-and-](./quick/261216-0s3-make-phone-actions-do-what-they-say-and-/) |
+| 261216-11l | Make the phone's listings honest and useful: recent apps, one app block, settings pages that rank, an empty vault list, sessions per run with a drop grace, and memory that fills | 2026-12-16 | d0dd389, a8f29b9, 7561aa3, a5b8a26 | [261216-11l-make-the-phone-listings-honest-and-usefu](./quick/261216-11l-make-the-phone-listings-honest-and-usefu/) |
+| 261216-2pi | Give every phone refusal code a reason and a next step, write a refusal that stops the agent before the stop, and answer a declined hold as confirmation_denied | 2026-12-16 | f5d9ab2, 019ce9a, ea4c324, 3dc585d, a6a4502, b8ae8ea | [261216-2pi-give-every-phone-refusal-code-a-reason-a](./quick/261216-2pi-give-every-phone-refusal-code-a-reason-a/) |
+| 261216-302 | Play the showcase brand fold, "Full Self-Browsing" folding into the FSB mark, as a 2.5 s launch splash; one launch screen-recorded on the S24 Ultra | 2026-12-16 | 1bb9dab, aab98da, 111d09a, 8431d0c, 017f5bf, fa5162e, c675726 | [261216-302-play-the-showcase-brand-fold-as-a-2-5-s-](./quick/261216-302-play-the-showcase-brand-fold-as-a-2-5-s-/) |
+| 261216-4ct | Make the phone vault a KeePass file in FSB's format, with one fingerprint per use: kotpass, FSB's model, one wrapped vault key, a plaintext agent index, FSB's list keys, a card fields map, and a move from the old entries; device check pending | 2026-12-16 | 468d802..83f0c90 | [261216-4ct-make-the-phone-vault-a-keepass-file-in-f](./quick/261216-4ct-make-the-phone-vault-a-keepass-file-in-f/) |
+| 261216-600 | Let the owner set each app to Auto, Ask or Off, queue Ask like FSB with a Grant the agent cannot tap, and keep a redacted audit log with export; device check pending | 2026-12-16 | 95320a9..4438007 | [261216-600-let-the-owner-set-each-app-to-auto-ask-o](./quick/261216-600-let-the-owner-set-each-app-to-auto-ask-o/) |
+| 261216-9nc | Open straight on the control panel, show tokens, cost, requests, success rate and binding expiry on Overview, rename the stop a red Kill Switch, make the notification red with Kill and re-post it after a swipe, and centre the version; device check pending | 2026-12-16 | 8c7105e..d4f9789 | [261216-9nc-open-straight-on-the-control-panel-show-](./quick/261216-9nc-open-straight-on-the-control-panel-show-/) |
+| 261216-fhw | Fix the pairing page, control panel, vault, QR scan and reply-grant screens to portrait, leave the approval sheet free so it never rotates the app the agent drives, and pin it with a manifest test; device check pending | 2026-12-16 | 05ef86f..4371f8c | [261216-fhw-lock-the-fsb-app-to-portrait](./quick/261216-fhw-lock-the-fsb-app-to-portrait/) |
+| 261216-cvu | Give the vault its own tab with FSB's vault icon, a 6-digit PIN that locks the tab only, an optional fingerprint unlock on its own key, login and card forms in FSB's order with groups, CVV, expiry and billing, KeePass .kdbx import and export that FSB's engine opens, and every shown secret kept out of the accessibility tree; device checks pending | 2026-12-16 | 7ad8a3a..f2ed0ef | [261216-cvu-give-the-vault-its-own-tab-with-fsb-s-ic](./quick/261216-cvu-give-the-vault-its-own-tab-with-fsb-s-ic/) |
+| 261216-hhy | Expand the control panel's Settings tab into five groups: Appearance; Connection with the paired terminal, binding expiry, Reconnect automatically and Unpair; Sessions and storage with retention, a storage limit, Delete all recordings and Clear app memory; Agent and safety with the volume kill, a 10 to 20 s approval window that never outlives the server's wait, screenshot detail and Price as; Data and about with Reset usage metrics, notifications, Accessibility settings, every open-source licence in the app, and the centred version; device checks pending | 2026-12-16 | b0094c9..4af32a8 | [261216-hhy-expand-the-control-panel-settings-into-f](./quick/261216-hhy-expand-the-control-panel-settings-into-f/) |
+| 261216-pn4 | Make every app Auto out of the box with no app blocked: Off answers app_off and Ask answers app_ask, and neither stops the agent; no_go is no longer produced; the permission controller and the package installer are switchable rows, Auto by default, where every tap raises the on-phone approval and a tap on one not in front is refused (system_screen_not_in_front); the Sensitive badge is a hint only; device checks pending | 2026-12-16 | 7776cf3..f07096d | [261216-pn4-make-every-app-auto-out-of-the-box-with-](./quick/261216-pn4-make-every-app-auto-out-of-the-box-with-/) |
+| 261216-pn6 | Fill like FSB: the fingerprint is asked only at the Vault tab's door; logins fill with no prompt and cards keep the Fill your card? sheet with no fingerprint after it; the vault key is wrapped by fsb.phone.vault.key, usable only while the phone is unlocked and has a screen lock; an older vault updates once behind one fingerprint in the tab and fills answer vault_update_pending until then; VaultActivity removed; the approval sheet keeps only Decline and Allow; device checks pending | 2026-12-16 | 3819d89..b01f14d | [261216-pn6-fill-like-fsb-fingerprint-only-at-the-va](./quick/261216-pn6-fill-like-fsb-fingerprint-only-at-the-va/) |
 
 ## Deferred Items
 
@@ -90,6 +195,6 @@ The v1.0 audit found incomplete production LAN, provider-backed task execution, 
 
 ## Session Continuity
 
-Last session: 2026-12-11T09:15:38.606264Z
-Stopped at: v1.0 integration audit
-Resume file: .planning/v1.0-MILESTONE-AUDIT.md
+Last session: 2026-12-16T06:05:00.000Z
+Stopped at: Quick task 261215-wu5 made the phone overlay behave like the Chrome extension, checked on the owner's phone; Phase 10 verification human_needed
+Resume file: None

@@ -1,98 +1,323 @@
 package com.fullselfbrowsing.phone.shell
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Resources
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
-import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.activity.viewModels
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.core.graphics.drawable.toDrawable
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.withResumed
 import com.fullselfbrowsing.phone.PhoneAccessibilityService
 import com.fullselfbrowsing.phone.R
 import com.fullselfbrowsing.phone.bridge.PairingPayload
 import com.fullselfbrowsing.phone.bridge.ParsedQr
 import com.fullselfbrowsing.phone.bridge.PendingPair
+import com.fullselfbrowsing.phone.safety.AppAccess
+import com.fullselfbrowsing.phone.vault.VaultLock
+import kotlinx.coroutines.delay
+
+internal class PairReviewModel : androidx.lifecycle.ViewModel() {
+    var scanned by mutableStateOf<ParsedQr?>(null)
+    var status by mutableStateOf("")
+}
 
 class ConsentActivity : ComponentActivity() {
-    private var scanned by mutableStateOf<ParsedQr?>(null)
-    private var pairingStatus by mutableStateOf("")
-    private var serviceEnabled by mutableStateOf(false)
+    private val review by viewModels<PairReviewModel>()
+    private var scanned: ParsedQr?
+        get() = review.scanned
+        set(value) { review.scanned = value }
+    private var pairingStatus: String
+        get() = review.status
+        set(value) { review.status = value }
+
+    /** Counts the requests to open the Rules tab: a request notification, or a Grant the service turned away. */
+    private var rulesRequest by mutableIntStateOf(0)
+
     private val openScanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
+            HandsetState.pairFailed.value = false
             val raw = result.data?.getStringExtra(PairScanActivity.RESULT_QR)
             scanned = raw?.let { PairingPayload.parse(it, System.currentTimeMillis()) }?.takeIf { it.ok }
             pairingStatus = if (scanned == null) "This pairing code expired. Scan a fresh code." else ""
         }
     }
 
+    /**
+     * The one-time notification permission ask. Whatever the answer, it is not asked again. Granted, denied or
+     * dismissed, the ask is over once this screen has focus again (review WR-02).
+     */
+    private val notificationAsk = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationAnswered = true
+        if (hasWindowFocus()) notificationAskOpenedAt = 0L
+    }
+
+    /** The ask's answer arrived, so focus coming back to this screen closes it. */
+    private var notificationAnswered = false
+
+    /** Whether this launch plays the brand fold, so the notification ask waits until it is done. */
+    private var splashPlays = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (savedInstanceState == null) openRulesFrom(intent)
+        // An ask still open when the process went away stays open for the screen that gets its answer.
+        savedInstanceState?.getLong(NOTIFICATION_ASK, 0L)?.takeIf { it > 0L }?.let { notificationAskOpenedAt = it }
+        blankRecentsPreview()
+        HandsetState.restore(this)
         enableEdgeToEdge()
+        // Android 12+: the blank system splash (Theme.Fsb.Launch) goes when the first frame draws, with no exit
+        // animation of its own over the brand fold's fade in.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) splashScreen.setOnExitAnimationListener { it.remove() }
+        val splash = BrandFold.playsSplash(intent?.action, intent?.categories, savedInstanceState != null,
+            getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true, isTaskRoot)
+        splashPlays = splash
         setContent {
             FsbProductTheme {
-                val qr = scanned
-                ConsentScreen(
-                    agentLabel = qr?.let { ConsentCopy.labelFor(it.purpose, it.displayName) } ?: ConsentCopy.agentLabel,
-                    reviewingPair = qr != null,
-                    serviceEnabled = serviceEnabled,
-                    pairingStatus = pairingStatus,
-                    onScan = { openScanner.launch(Intent(this, PairScanActivity::class.java)) },
-                    onPair = ::authorizePair,
-                    onCancel = { scanned = null },
-                    onResumeAgent = {
-                        PhoneAccessibilityService.active?.pauseLatch?.clearFromResumeControl()
-                        pairingStatus = "Agent resumed."
-                    },
-                )
+                LaunchTheme()
+                // The window behind the screens follows the in-app appearance too, for the frames a resize shows it.
+                val background = colors.background
+                SideEffect { window.setBackgroundDrawable(background.toArgb().toDrawable()) }
+                // Not `showing`: ConsentActivity.showing is what PhoneAccessibilityService reads.
+                var splashing by remember { mutableStateOf(splash) }
+                val bound by HandsetState.bound.collectAsState()
+                Box(Modifier.fillMaxSize()) {
+                    Box(if (splashing) Modifier.underSplash() else Modifier) { Shell() }
+                    if (splashing) BrandFoldSplash(bound) { splashing = false }
+                }
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        serviceEnabled = PhoneAccessibilityService.active != null
+    /**
+     * The screen under the splash: hidden from accessibility services, and closed to keyboard focus, so a hardware
+     * keyboard cannot reach Pause or Stop through the splash. A touch never gets there: the splash takes every one.
+     */
+    private fun Modifier.underSplash(): Modifier =
+        clearAndSetSemantics { }.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
+
+    /**
+     * Android 12+ draws the next launch's system splash from the theme set here, so it matches the in-app appearance
+     * when that overrides the system's: Light, Dark, or the manifest's day-night theme for System.
+     */
+    @Composable
+    private fun LaunchTheme() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val theme = appearance().theme
+        LaunchedEffect(theme) {
+            splashScreen.setSplashScreenTheme(when (theme) {
+                "Light" -> R.style.Theme_Fsb_Launch_Light
+                "Dark" -> R.style.Theme_Fsb_Launch_Dark
+                else -> Resources.ID_NULL
+            })
+        }
+    }
+
+    @Composable
+    private fun Shell() {
+        val bound by HandsetState.bound.collectAsState()
+        val stopped by HandsetState.stopped.collectAsState()
+        val pairFailed by HandsetState.pairFailed.collectAsState()
+        var panel by rememberSaveable { mutableStateOf(false) }
+        val qr = scanned
+        val scan = { openScanner.launch(Intent(this, PairScanActivity::class.java)) }
+        val stop = { PhoneAccessibilityService.active?.stopAgent(); Unit }
+        BackHandler(backReturns(qr != null, panel, bound)) { if (qr != null) scanned = null else panel = false }
+        // The Unpair counter lives as long as the process; the last one seen is saved with the screen.
+        val unpairs by HandsetState.unpairs.collectAsState()
+        var unpairsSeen by rememberSaveable { mutableStateOf(HandsetState.unpairs.value) }
+        // Each effect runs PanelHold, which ShellScreenTest drives through every case: a Rules request opens the
+        // panel; a binding lets go of a panel opened before pairing, so losing it lands on the pairing page; and each
+        // Unpair lands there too, even after a Rules request and with FSB off (amendment 16).
+        fun hold(change: PanelHold.() -> PanelHold) {
+            val next = PanelHold(panel, unpairsSeen).change()
+            panel = next.panel
+            unpairsSeen = next.unpairsSeen
+        }
+        LaunchedEffect(rulesRequest) { hold { onRulesRequest(rulesRequest) } }
+        LaunchedEffect(bound) { hold { onBound(bound) } }
+        LaunchedEffect(unpairs) { hold { onUnpairs(unpairs) } }
+        when (shellScreen(stopped.isNotEmpty(), qr != null, bound, panel)) {
+            ShellScreen.Stopped -> Page {
+                Header("Stopped")
+                Panel(border = Color(0x73EF4444)) {
+                    Text("■", color = Color(0xFFEF4444))
+                    Hero("Agent stopped", "")
+                    Text(stopped)
+                    Text("Control is back with you. Pair again when you want the agent back.", color = colors.onSurfaceVariant)
+                }
+                Panel {
+                    Text("FSB also stops on its own when", color = colors.onSurfaceVariant)
+                    for (reason in listOf("Advanced Protection is on", "the phone is locked",
+                        "pairing is lost", "the screen holds instructions aimed at the agent")) Text("•  $reason")
+                }
+                Primary("Pair again") { HandsetState.dismiss(this@ConsentActivity); panel = false; scan() }
+                Secondary("Done") { HandsetState.dismiss(this@ConsentActivity); finish() }
+            }
+            ShellScreen.Panel -> ControlPanel(scan, stop, rulesRequest, pairingStatus)
+            ShellScreen.Review -> PairingPage(qr, pairFailed, scan) { panel = true }
+            ShellScreen.Pairing -> {
+                AskForNotificationsOnce()
+                PairingPage(null, pairFailed, scan) { panel = true }
+            }
+        }
+    }
+
+    /**
+     * Asks for the notification permission once, from the pairing page, and only while FSB is off in Accessibility:
+     * that is a first run's moment, and with FSB on the Settings tab's Notifications switch asks instead (see
+     * [NotificationAsk]). The ask waits for the splash, and then for this screen to be in front: from the
+     * background the dialog could be held back and reach the front later, after FSB is on (review WR-02).
+     */
+    @Composable
+    private fun AskForNotificationsOnce() {
+        LaunchedEffect(Unit) {
+            if (splashPlays) delay(BrandFold.TOTAL_MS)
+            lifecycle.withResumed { askForNotificationsIfDue() }
+        }
+    }
+
+    /**
+     * Every check is read at the moment of asking, with this screen resumed. The enabled check reads the owner's
+     * own setting, which also covers a service the system has not bound yet. The flag is written before the dialog
+     * opens, so whatever happens next it is not asked again, and the ask is marked open before it starts.
+     */
+    private fun askForNotificationsIfDue() {
+        val prefs = getSharedPreferences(NotificationAsk.PREFS, MODE_PRIVATE)
+        val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val enabled = NotificationAsk.serviceEnabled(
+            Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+            packageName, PhoneAccessibilityService::class.java.name)
+        if (!NotificationAsk.due(Build.VERSION.SDK_INT, granted, prefs.getBoolean(NotificationAsk.ASKED_KEY, false),
+                PhoneAccessibilityService.active != null, enabled)) return
+        prefs.edit().putBoolean(NotificationAsk.ASKED_KEY, true).apply()
+        notificationAnswered = false
+        notificationAskOpenedAt = SystemClock.elapsedRealtime()
+        try {
+            notificationAsk.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } catch (_: RuntimeException) {
+            // Nothing opened, so nothing is open. It is not asked again; the Settings tab offers the switch.
+            notificationAskOpenedAt = 0L
+        }
+    }
+
+    /**
+     * The Settings tab's Notifications switch, when [NotificationAsk.askFromSettings] says to ask: Android 13 and
+     * later, not granted, never asked. Unlike the pairing page's ask, this one may run with FSB on in Accessibility.
+     * The flag is written before the dialog opens, so it is not asked again, and the ask is marked open before it
+     * starts, so agent requests are refused while it shows ([awaitingNotificationPermission]). A launch that fails
+     * leaves nothing open and opens the app's notification settings instead.
+     */
+    internal fun askForNotificationsFromSettings() {
+        getSharedPreferences(NotificationAsk.PREFS, MODE_PRIVATE).edit().putBoolean(NotificationAsk.ASKED_KEY, true).apply()
+        notificationAnswered = false
+        notificationAskOpenedAt = SystemClock.elapsedRealtime()
+        try {
+            notificationAsk.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } catch (_: RuntimeException) {
+            notificationAskOpenedAt = 0L
+            runCatching {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            }
+        }
+    }
+
+    /** The pairing page, and the review of a scanned code. Unpaired, its second row opens the control panel. */
+    @Composable
+    private fun PairingPage(qr: ParsedQr?, pairFailed: Boolean, scan: () -> Unit, openPanel: () -> Unit) {
+        Page {
+            val label = ConsentCopy.agentLabel
+            Header(if (qr == null) "Not paired" else "Review pairing")
+            Badge(if (qr == null) label else "Code scanned")
+            if (qr == null) Hero("Give your agent a real ", "phone.") else Hero("Pair with ", label)
+            var remaining by remember(qr) { mutableLongStateOf(secondsRemaining(qr?.exp ?: 0L, System.currentTimeMillis())) }
+            LaunchedEffect(qr) {
+                if (qr != null) while (remaining > 0) {
+                    delay(200)
+                    remaining = secondsRemaining(qr.exp, System.currentTimeMillis())
+                }
+            }
+            if (qr != null) Text("Code expires in %d:%02d".format(remaining / 60, remaining % 60), fontFamily = mono)
+            Facts("What will run" to ConsentCopy.whatWillRun,
+                "Task" to ConsentCopy.taskFor(qr?.purpose.orEmpty(), qr?.dial.orEmpty()),
+                "Allowed packages" to ConsentCopy.allowedPackages, "Duration" to ConsentCopy.duration)
+            val status = ConsentCopy.pairingStatus(pairingStatus, pairFailed && qr == null)
+            if (status.isNotBlank()) Text(status)
+            if (qr == null) {
+                Text(ConsentCopy.restrictedSettings, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Primary("Scan pairing QR", onClick = scan)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Secondary("Accessibility settings", Modifier.weight(1f)) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    Secondary("Control panel", Modifier.weight(1f), openPanel)
+                }
+            } else {
+                if (remaining == 0L) {
+                    Text("This pairing code expired.")
+                    Primary("Scan a fresh code", onClick = scan)
+                } else Primary("Allow pairing", onClick = ::authorizePair)
+                Secondary("Cancel") { scanned = null }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openRulesFrom(intent)
+    }
+
+    private fun openRulesFrom(intent: Intent?) {
+        if (intent?.getBooleanExtra(AppAccess.EXTRA_OPEN_RULES, false) == true) rulesRequest += 1
     }
 
     override fun onStart() {
         super.onStart()
         showing = true
+        // Back within a picker hold keeps the Vault tab unlocked; back after it, or with the clock gone back, locks it.
+        VaultLock.cameBack(SystemClock.elapsedRealtime())
     }
 
     override fun onStop() {
         showing = false
+        // Leaving the app locks the Vault tab, unless the tab just opened a file picker. Rotation does not count.
+        if (!isChangingConfigurations) VaultLock.leave(SystemClock.elapsedRealtime())
         super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && notificationAnswered) notificationAskOpenedAt = 0L
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // An answered ask is not carried into the next screen, which never sees the answer.
+        outState.putLong(NOTIFICATION_ASK, if (notificationAnswered) 0L else notificationAskOpenedAt)
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations || notificationAnswered) notificationAskOpenedAt = 0L
+        super.onDestroy()
     }
 
     private fun authorizePair() {
@@ -104,12 +329,12 @@ class ConsentActivity : ComponentActivity() {
         }
         val service = PhoneAccessibilityService.active
         if (service == null) {
-            PendingPair.save(filesDir, qr.token, qr.dial, qr.purpose, qr.displayName, qr.exp)
+            PendingPair.save(filesDir, qr.token, qr.dial, qr.purpose, qr.exp, qr.fingerprint)
             pairingStatus = "Enable Full Self Browsing in Accessibility before the code expires."
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
             service.pauseLatch.clearFromResumeControl()
-            service.beginPair(qr.token, qr.dial, qr.purpose)
+            service.beginPair(qr.token, qr.dial, qr.purpose, qr.fingerprint)
             pairingStatus = "Pairing request sent."
         }
     }
@@ -117,123 +342,21 @@ class ConsentActivity : ComponentActivity() {
     companion object {
         @Volatile internal var showing = false
             private set
+
+        private const val NOTIFICATION_ASK = "notification-ask-opened-at"
+
+        /** When FSB's own notification ask opened, in elapsed realtime, or 0 while none is open. */
+        @Volatile private var notificationAskOpenedAt = 0L
+
+        /**
+         * FSB's own notification permission ask is open: launched, not answered, and younger than
+         * [NotificationAsk.OPEN_MS]. While it is, agent requests are refused because a device screen counts as
+         * visible, as for [PairScanActivity.awaitingCameraPermission]. It closes on any answer once this screen has
+         * focus again, when the screen is destroyed, and at the time limit.
+         */
+        internal val awaitingNotificationPermission: Boolean
+            get() = NotificationAsk.open(notificationAskOpenedAt, SystemClock.elapsedRealtime())
     }
 }
 
-@Composable
-fun FsbProductTheme(content: @Composable () -> Unit) {
-    check(!FsbTokens.dynamicColor) { "Product theme does not follow the device palette." }
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val scheme = if (dark) {
-        darkColorScheme(
-            primary = FsbTokens.color(FsbTokens.productAccent),
-            onPrimary = FsbTokens.color("ffffff"),
-            background = FsbTokens.color(FsbTokens.darkBackground),
-            surface = FsbTokens.color(FsbTokens.darkBackground),
-            onBackground = FsbTokens.color(FsbTokens.darkText),
-            onSurface = FsbTokens.color(FsbTokens.darkText),
-        )
-    } else {
-        lightColorScheme(
-            primary = FsbTokens.color(FsbTokens.productAccent),
-            onPrimary = FsbTokens.color("ffffff"),
-            background = FsbTokens.color(FsbTokens.lightBackground),
-            surface = FsbTokens.color(FsbTokens.card),
-            onBackground = FsbTokens.color(FsbTokens.lightText),
-            onSurface = FsbTokens.color(FsbTokens.lightText),
-        )
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
-}
-
-@Composable
-private fun ConsentScreen(
-    agentLabel: String,
-    reviewingPair: Boolean,
-    serviceEnabled: Boolean,
-    pairingStatus: String,
-    onScan: () -> Unit,
-    onPair: () -> Unit,
-    onCancel: () -> Unit,
-    onResumeAgent: () -> Unit,
-) {
-    val motionScale = motionScale()
-    val context = LocalContext.current
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-        ) {
-            Text(
-                text = "Full Self Browsing",
-                fontFamily = wordmarkFamily(),
-                fontWeight = FontWeight.Thin,
-                style = MaterialTheme.typography.headlineMedium,
-                color = FsbTokens.color(FsbTokens.productAccent),
-            )
-            Spacer(modifier = Modifier.height(if (motionScale == 0f) 12.dp else 8.dp))
-            Text(
-                text = agentLabel,
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            ConsentCard(title = "What will run", body = ConsentCopy.whatWillRun)
-            ConsentCard(title = "Task", body = ConsentCopy.taskFor(agentLabel))
-            ConsentCard(title = "Allowed packages", body = ConsentCopy.allowedPackages)
-            ConsentCard(title = "Duration", body = ConsentCopy.duration)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = ConsentCopy.restrictedSettings,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            if (reviewingPair) {
-                Button(onClick = onPair) { Text("Allow pairing") }
-                TextButton(onClick = onCancel) { Text("Cancel") }
-            } else {
-                Button(onClick = onScan) { Text("Scan pairing QR") }
-                if (serviceEnabled) TextButton(onClick = onResumeAgent) { Text("Resume agent") }
-                TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
-                    Text("Accessibility settings")
-                }
-            }
-            if (pairingStatus.isNotBlank()) Text(pairingStatus)
-            TextButton(onClick = { context.startActivity(Intent(context, VaultActivity::class.java)) }) {
-                Text("Phone vault")
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConsentCard(title: String, body: String) {
-    Card(
-        modifier = Modifier.padding(bottom = 12.dp),
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(FsbTokens.radiusMd.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, FsbTokens.color(FsbTokens.hairline).copy(alpha = 0.16f)),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = title, style = MaterialTheme.typography.labelLarge)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = body, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
-}
-
-@Composable
-private fun wordmarkFamily(): FontFamily {
-    return FontFamily(
-        Font(R.font.poppins_100, FontWeight.Thin),
-        Font(R.font.poppins_900, FontWeight.Black),
-    )
-}
-
-@Composable
-private fun motionScale(): Float {
-    val resolver = LocalContext.current.contentResolver
-    return Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-}
+internal fun secondsRemaining(expiry: Long, now: Long) = ((expiry - now).coerceAtLeast(0L) + 999L) / 1000L

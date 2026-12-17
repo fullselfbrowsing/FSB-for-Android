@@ -11,3 +11,506 @@ Package presence was not checked. `pm list packages` is not a completed task. No
 google-services.json is absent. FCM is not configured. A missing Firebase app is a visible notification, not a wake. The cross-app task was not run.
 
 On 2026-12-11, SDK platform-tools ADB again listed zero devices. Pairing, biometric fills, live triggers, replay, and the signed APK installation were exercised with automated tests and harnesses where possible. No Pixel, Samsung, or logged-in third-party app was available for on-device acceptance. No Fly deployment was performed.
+
+On 2026-12-11, after the Wi-Fi pairing work, SDK platform-tools ADB listed zero devices again. Wi-Fi pairing, the pinned reconnect after a server restart, and refusal of an altered fingerprint were not run on a phone. No emulator was started and the app was not installed or launched. The automated cover is `lan-tls.test.ts`, `lan-listener.test.ts`, `lan-start.test.ts`, `pair-qr.test.ts`, and `install-phone.test.ts` in `vendor/fsb/mcp/test`, the Android `PairingPayloadTest`, `PinnedTlsTest`, `BridgeClientTest`, and `ConsentShellTest`, and `scripts/check-lan-interop.mjs`, which ran the phone's Kotlin bridge client on the desktop JVM against the real listener on this computer's private address: a wrong fingerprint was refused, the right one paired, the client reconnected with its stored secret and fingerprint, and it answered a request from the server.
+
+Not covered without a phone: Android's own TLS stack reading the server's certificate, the camera reading the denser Wi-Fi code from a terminal, the consent and failure wording on a screen, the computer's firewall prompt, and an access point between two real devices. The signed release candidate in `.context/release/` was built before this work and does not contain it. A debug APK was assembled from the current source and not installed.
+
+On 2026-12-11, for session playback (Phase 9), `adb devices` listed zero devices. No emulator was started and the app was not installed or launched. These checks from `.planning/phases/09-session-playback/09-VALIDATION.md` were not run on a phone:
+
+- No permission prompt appears while a session is recorded.
+- The overlay animation in playback renders at 30 fps or better: after Watch, `adb shell dumpsys gfxinfo com.fullselfbrowsing.phone` shows a 90th-percentile frame time under 33 ms.
+- Stills carry no frozen bead under the animated one.
+- A password screen is recorded as a slate.
+- An agent `capture_screenshot` right after an action succeeds.
+- Bytes per session against the 2 to 3 MB estimate for a 30-action session.
+
+The 30 fps condition is unmeasured. The player advances on the display's frame clock with `withFrameNanos`, and only the stage and the scrubber's track redraw each frame. That is the design for the display rate, not a measurement of it. The automated cover is `ScreenshotGateTest`, `SessionRecordingTest`, `RecordingStoreTest`, `RecordingTimelineTest`, `StoryboardTest`, `RecordingPlayerTest`, `IndicatorTest` and `SessionJournalTest` in `android/app/src/test`, `phone-surface.test.ts` in `vendor/fsb/mcp/test`, and the forbidden scan, which fails on any screen-recording reference.
+
+On 2026-12-11, for quick task 261211-huo (three review fixes), `adb devices` listed zero devices. These were not run on a phone: deny the camera permission twice on the scan screen, tap "Open camera permission settings", open Permissions, allow the camera, return, and confirm the accessibility service is still on and pairing continues; and confirm the overlay pill fades in without a scale or bounce. The automated cover is `ConsentShellTest`, `SessionRecordingTest` and `IndicatorTest` in `android/app/src/test`.
+
+## Phase 10: one server
+
+On 2026-12-11, at the end of Phase 10 (one server, the phone as a browser), the by-hand check was not run. It needs a phone, a running MCP client, and the app, and no step in the phase starts them. adb was not run, no emulator was started, the app was not installed or launched, the server was not started as an application, and no APK was assembled. Nothing in Phase 10 has been run on a phone or from a real MCP client.
+
+The by-hand check, for the owner:
+
+1. Point the MCP client at `node /absolute/path/to/vendor/fsb/mcp/build/index.js` with no flag.
+2. Keep Chrome connected with the FSB extension.
+3. Ask the agent to pair a phone.
+4. Scan the QR shown in chat with FSB for Android and choose **Allow pairing**.
+5. See both the browser and the phone in `list_browsers`.
+6. Open Settings on the phone: `open_tab` with `browser: "android"` and `app://com.android.settings`.
+7. Read a snapshot with `get_page_snapshot`.
+8. List Chrome's tabs in the same session: `list_tabs` with `browser: "chrome"`.
+
+The cable link, after the code review (CR-02). The tunnel no longer goes to the hub port: `install --phone` and `pair_phone` with `mode: "usb"` run `adb reverse tcp:7225 tcp:7228`, and the phone's own port 7225 reaches a listener on this computer's loopback port 7228 that takes a phone and nothing else. The check to make by hand, with the phone plugged in and paired over the cable:
+
+1. `adb reverse --list` shows `tcp:7225 tcp:7228`, and no line that maps the phone's port to `tcp:7225` on this computer.
+2. From the phone, open a WebSocket to `ws://127.0.0.1:7225` with no Origin and send `{"type":"relay:hello","instanceId":"check"}` as the first frame, for example from a terminal app on the phone. The socket is closed with code 1008, nothing is sent back, and `list_browsers` on this computer is unchanged.
+3. The paired phone is still listed in `list_browsers` with `link: "usb"`, and a snapshot can be read from it.
+
+On a computer with an earlier tunnel still in place, `adb reverse --remove tcp:7225` before step 1. What stands in for these steps, in `vendor/fsb/mcp/test/cable-listener.test.ts` and `vendor/fsb/mcp/test/pair-phone.test.ts`: "its port is 7228, beside the other three, and the tunnel to it is one fixed adb command", "a first frame of relay:hello, an mcp: frame, an ext: frame, or text that is no frame is closed and registers nothing", "a phone pairs through it with a cable code and is listed with link usb, and its secret then signs in through it", and "over the cable the tunnel ends at the cable listener, which is asked for first, and nothing the caller sends reaches adb". They use a listener on a port the system picks and do not show what adb or the phone's own network stack do.
+
+After an upgrade from an earlier build (code review iteration 2, WR-102). Every earlier installer ran `adb reverse tcp:7225 tcp:7225`, and that mapping outlives the upgrade while the phone stays plugged in. The check to make by hand, with the phone left plugged in from an earlier build and nothing re-run:
+
+1. `adb reverse --list` still shows `tcp:7225 tcp:7225`.
+2. Start the server of this build, with no other server holding port 7225. When the phone signs in, stderr has one line saying a phone came in on the hub port through a cable mapping an earlier build set up, that any app on that phone can reach that port, and that `pair_phone` with `mode: "usb"` or `install --phone` moves the cable to port 7228. The line has no secret, no pairing code, and no device id, and it is not written again in that process.
+3. Run `pair_phone` with `mode: "usb"`, or `install --phone`. `adb reverse --list` then shows `tcp:7225 tcp:7228` and no `tcp:7225 tcp:7225`, and once the phone has signed in again it is listed with `link: "usb"`.
+
+What stands in for these steps is `vendor/fsb/mcp/test/phone-slot.test.ts`: "the first phone on the hub port writes one stderr line per process about the old cable mapping, with no secret and no device id, and a browser or a listener's phone writes none". It attaches fake phones to a hub on a port the system picks and does not show what adb does.
+
+The app must be built from this source. Any APK built before this phase, including the release candidate the entry above names, has no answer to `mcp:get-diagnostics`, no `recents` key, and the old pairing copy. That folder is not in this worktree.
+
+What stands in for each step, with a fake phone and a fake extension on real loopback sockets, in `vendor/fsb/mcp/test`:
+
+| Step | Automated test |
+|---|---|
+| 1. No flag on the server | `lan-autostart.test.ts`: "the entry point writes the notice to stderr, starts the listener through the one helper, and passes no phone option", "--phone on the server is one stderr line and nothing else" |
+| 2. Chrome stays connected | `hub-stock.test.ts`: "one extension attaches as one chrome roster entry"; `phone-slot.test.ts`: "a pinned extension attaching does not close a phone" |
+| 3. The agent pairs | `pair-phone.test.ts`: "the handler returns a code with no browser and no phone attached", "with an address on the local network and no mode, it pairs over Wi-Fi", "createRuntime registers pair_phone and the phone guide" |
+| 4. The code is scanned and used | `pair-phone.test.ts`: "a phone that pairs through this server with the code removes the image at once", "the code works once, and its image goes the moment it is used"; `phone-slot.test.ts`: "a phone that pairs and authenticates through the Wi-Fi listener is a wifi entry" |
+| 5. Both are listed | `phone-list-browsers.test.ts`: "a connected phone is listed with what it says about itself and how to use it", "a browser and a phone together get the hint for a choice, and the default is the browser" |
+| 6. An app is opened on the phone | `phone-browser.test.ts`: "an unnamed call reaches the extension and browser android reaches the phone", "later calls in the session stay on the phone" |
+| 7. A snapshot is read | `phone-adapt.test.ts`: "the other reads and the task outcome pass as upstream built them"; `device-socket.test.ts`: "authenticated device holds an android slot and receives a server-stamped snapshot" |
+| 8. Chrome's tabs in the same session | `phone-held-tools.test.ts`: "a relay of another hub lists its own phone beside the hub's browser, and one session works on both"; `phone-browser.test.ts`: "an unnamed call reaches the extension and browser android reaches the phone" |
+
+These tests show the server's side of each step. The fake phone answers from a script, so none of them shows what the app draws, reads, or does.
+
+The app's side of Phase 10 is three small changes: the answer to `mcp:get-diagnostics`, the `recents` key, and the pairing copy. On the JVM, `DiagnosticsTest` shows the answer's six keys and its wire shape, and that the bridge client answers the question before its screen guard. `RecentsKeyTest` shows the key reaching the gesture sink through the executor, and the platform sink asking for the recent apps action for `recents` and `keycode_app_switch`, and for no action over the app's own protected screens. `PairCopyTest` shows the copy. The function in the accessibility service that fills the answer is checked against the source text only, and the platform's own global action is not run on the JVM. They need a running accessibility service, so whether a real phone reports its model, app version, front app, and window count, and whether `press_key` with `recents` opens the recent apps screen, is not known until step 5 and one `press_key` call are run by hand.
+
+The bridge answers `agent:register` for a phone itself and never sends the phone that frame (`phone-slot.test.ts`: "agent:register addressed to a phone is answered by the bridge and the phone is sent nothing"; `phone-browser.test.ts`: "the phone is never sent agent:register"). The app's not-ready answer to that frame is therefore on no path and needs no device check.
+
+The phone's own envelope ping was checked against a fake phone that sends the frame `BridgeClient` sends (`phone-slot.test.ts`: "the phone's own ping is answered with mcp:pong and counted as a heartbeat", "a phone that keeps pinging outlives the heartbeat timeout, and one that stops is reaped"). The app's 25 second interval is asserted in `BridgeClientTest`.
+
+`node --import tsx scripts/check-lan-interop.mjs` was run on 2026-12-11 on the one-server build and exited 0. It ran the phone's Kotlin bridge client on the desktop JVM against the real listener on this computer's private address, on a port the system picked. Its three lines were "ok the phone client answered a request sent over the Wi-Fi listener", "ok the pairing token was spent exactly once", and "ok the phone client test ran and passed". In that run the client refused a wrong fingerprint, paired, reconnected with its stored secret, was held by the bridge as a browser of kind `android`, and answered an `mcp:ping` the server sent it by its browser key. The run lasts a few seconds, so it does not show the client's own 25 second ping keeping its slot alive. The script was run again on 2026-12-11 after plan 10-07 moved phone state to `~/.fsb/phone-auth.json`. It exited 0 with the same three lines.
+
+Also not run, from the phase's list of manual checks:
+
+- `node vendor/fsb/mcp/build/index.js --phone` from a real MCP client, to read its one stderr line. Starting the server binds ports a running FSB install may hold. The line and the entry point are covered by `lan-autostart.test.ts`.
+- A real phone left idle for two minutes and then listed, to show it stays attached past 90 seconds on its own ping.
+- The recent apps screen and blocked apps (code review IN-64, reasoned from the code and not seen on a device). `press_key` with `recents` puts the launcher in front, and the check for a blocked app looks at the package in front, so a snapshot or a screenshot taken on the recent apps screen may show the titles of blocked apps in the list, and the thumbnails of those that do not set `FLAG_SECURE`. No code was changed for it. The check to make by hand:
+
+  1. By hand, open an app the control panel lists under "Show blocked packages", for example an SMS or banking app, then open an app that is not on that list.
+  2. Call `press_key` with `recents`, then `get_page_snapshot` and `capture_screenshot` on the phone.
+  3. Look for the blocked app's title in the snapshot, and for its title or thumbnail in the screenshot.
+
+  If either shows it, the recent apps screen has to be treated as protected for snapshots and screenshots, or the task cards of blocked apps left out of both. Nothing in the JVM tests stands in for this: what the launcher draws there is the phone's own.
+  Changed on 2026-12-16 by quick task 261216-pn4: there is no blocked list and no "Show blocked packages" any more; in step 1, open an app set to Off under Rules instead.
+- The pairing image in a chat client. Whether a client shows the PNG block depends on the client. The saved file's path in the reply is the fallback. Since the code review the text code is Unicode block characters with no colour codes or other control characters (`pair-phone.test.ts` checks every byte); whether a chat client shows it in a font where the blocks line up, and whether the app scans it from that screen, has not been tried.
+- This build beside a real stock FSB server. No real stock FSB server was run. The tests use this build's own hub, a stand-in hub, and upstream's own functions for the browser pairing file. A stock 0.95.0 server refuses a phone's socket on port 7225 and does not list a phone as a relay of this build's hub. It accepts `~/.fsb/bridge-auth.json` only with exactly its five keys. Since plan 10-07 this build keeps phone state in `~/.fsb/phone-auth.json` and leaves `~/.fsb/bridge-auth.json` as a stock server writes it, so the two installs are meant to run under one account with nothing set apart for either. The check to make by hand, for the owner:
+
+  1. With a stock FSB server running under the same account and its browser extension paired, note a checksum of `~/.fsb/bridge-auth.json`, for example with `shasum -a 256`.
+  2. Start this build from an MCP client and pair a phone. With the stock server holding port 7225 the phone pairs over Wi-Fi, or over the cable, whose tunnel since the code review ends at this build's cable listener on port 7228 and not at the stock hub. The cable case has not been run.
+  3. Take the checksum again. It is the same, or it changed exactly once, to the five keys with the same values, if the file held phone keys from an earlier build of this repository.
+  4. Confirm that the stock server still reports its extension as paired, and that this build lists the phone in `list_browsers`.
+
+  What stands in for it, in `vendor/fsb/mcp/test/shared-file.test.ts`, with fake sockets on loopback and a temporary home directory:
+
+  | Step | Automated test |
+  |---|---|
+  | 1 to 3, a file with no phone keys | "with no browser pairing file, pairing a phone creates none", "with a browser pairing file in place, pairing a phone leaves it byte for byte as it was" |
+  | 3, the one change to a file that held phone keys | "pair --phone on a machine whose browser pairing file holds phone keys moves them and leaves the session as it was", "a serve start on a browser pairing file that holds phone keys keeps the session and the bindings", "a server that starts on a machine whose browser pairing file holds a phone binding moves it and opens the listener" |
+  | 4, the stock server keeps its pairing | "a session another process stores later is the one the running hub sees, and phone pairing leaves it in the file", "a device origin cannot become the extension origin" |
+  | 4, this build keeps its phone | "a held phone outlives the writes a stock server makes to the browser pairing file", where upstream's own functions write the file in place of a stock server and a stand-in hub holds the port |
+
+  These show this build's side. What a real stock server does when this build joins its hub as a second process, and what its extension reports afterwards, is not known until the check is run.
+
+On 2026-12-14, quick task 261214-f7j kept the pairing binding, a pending pairing code, the vault entries and session recordings out of cloud backup and phone-to-phone transfer. Whether a manufacturer's transfer tool honours the device-transfer rules was not checked: that needs two phones. To check by hand, move a paired phone with a saved login to a new phone with the maker's transfer tool, install the app there, and confirm the new phone asks to pair, lists no saved logins, and has no recorded sessions. `BackupRulesTest` checks the rules files and the manifest.
+
+On 2026-12-16, quick task 261216-0bo let the phone's owner take screenshots and screen recordings of the app's consent, control panel, playback, pairing scan, confirmation and reply-sharing screens. The vault screen still refuses every capture. The app's card in the recent apps screen is blank from Android 13, because the agent can take a screenshot there. On Android 11 and 12 the card shows the last of those screens. None of them draws a secret. This was not checked on a phone. The check to make by hand, after installing a debug APK built from this source:
+
+1. Take a screenshot with the power and volume down keys on the consent screen, the control panel, the pairing scan screen and a confirmation sheet. Each is saved.
+2. Do the same on the phone vault screen. It is refused.
+3. Open the recent apps screen. The app's card shows no picture of the app on Android 13 and later.
+4. With a session running, call `capture_screenshot` while the consent screen is open. It is refused with `capture_refused`, as before.
+
+`ScreenCaptureTest` checks the source: the vault is the only screen with `FLAG_SECURE`, every other screen blanks its recent apps card, and the agent's capture still refuses each screen.
+
+On 2026-12-16, quick task 261216-302 made the app play the showcase's brand fold as a 2.5 s splash when it opens from the launcher: "Full Self-Browsing" fades in, folds into the FSB mark on the site's own timings, and fades out over the control panel. It was screen-recorded once on the owner's Galaxy S24 Ultra (Android 17, system dark mode, every animation scale at 0.5), started over adb with the launcher's intent while another app was in front, a warm start. The system splash was plain black with no icon, the fold matched the site frame by frame, and the control panel showed at 2.5 s on real time. The launch transition hid the first 75 ms of the 250 ms fade-in, so the name first showed at about half its opacity.
+
+Not checked:
+
+- A Pixel, or any phone but the S24 Ultra.
+- A tap on the launcher icon, and a cold start. The recorded launch was a warm start from adb, over another app.
+- Light mode on a phone. The S24 Ultra was in dark mode.
+- A light-mode cold start on Android 12 to 14 (API 31 to 34). The launch theme draws the product background under clear system bars, so the system splash should be one plain cream screen with dark bar icons (code review WR-01). `theLaunchWindowPaintsTheProductBackgroundUnderClearBars` checks the theme, not the screen.
+- Android 11 (API 30), which has no system splash. Its starting window follows the system's day or night. With the in-app appearance set against the system's, one frame of the other background can show before the splash draws.
+- The first launch after this update with the in-app appearance set against the system's. The system has no stored splash theme yet, so that launch's system splash follows the system's day or night. The recorded launch was the first after the update, with both dark.
+- The in-app Light or Dark setting carried to the next launch's system splash through `setSplashScreenTheme`.
+- Reduced motion. With Remove animations on (animator scale 0), the name shows until 1.2 s and the mark until 2.5 s, with no fades and no frames in between.
+- TalkBack. With touch exploration on, the splash does not play.
+- A rotation or a fold mid-splash. The activity is recreated with saved state, so the splash ends and the control panel shows.
+- Leaving mid-splash. The splash ends when the app stops, and coming back shows the control panel.
+- A launcher tap on a live task that was opened from the notification. Android stacks a second control panel on top here, as it did before this task, and the gate's `isTaskRoot` keeps the splash off it (verifier finding).
+- The bound tap. While an agent is bound, the first tap fades the splash out over 250 ms; with no agent bound, taps do nothing. No tap was injected on the owner's phone.
+
+The check to make by hand, after installing a debug APK built from this source:
+
+1. On an Android 12 to 14 emulator in light mode, open the app from the launcher. The system splash is cream from edge to edge, with no icon and no dark status bar, and the name fades in on the same cream.
+2. Set the app's appearance to Dark with the system in light mode, swipe the app away, and open it again. The system splash and the splash are black. On Android 11 a frame of cream may show first.
+3. Turn on Remove animations and open the app. The name shows, then the mark, then the control panel, with nothing in between.
+4. Turn on TalkBack and open the app. The control panel shows at once.
+5. Open the app, and rotate the phone before 2.5 s. The control panel shows.
+6. With an agent bound, open the app and tap once before 2 s. The splash fades out at once and the agent is not paused. With no agent bound, a tap does nothing.
+7. Swipe the app away. With an agent bound, open the app from the notification's "Open controls", press Home, then tap the launcher icon. The control panel shows with no splash.
+
+`BrandFoldTest` checks the timeline, the taps, reduced motion, the geometry and the launch gate. `BrandFoldParityTest` checks every fold track, the B's path and the colours against the vendored showcase files, and the launch themes, the manifest and the wiring in the source.
+
+On 2026-12-16, quick task 261216-4ct made the phone vault one KeePass file, `fsb-phone-vault.kdbx`, in FSB's own-file format, opened by a 32-byte key that the existing Keystore key wraps. Each fill, add, remove and move of the earlier vault's entries takes one fingerprint: the key is unwrapped (or wrapped, on the first write), the file is opened, changed and saved on the app's one vault thread, and the key is zeroed. Listing reads a plaintext index with no prompt. The settings screen gained a "Move N entries to the new vault" row, and its add, list and remove now go through the file. None of this was checked on a phone. The JVM tests use the real file code and fakes for the Keystore and the prefs.
+
+Not checked:
+
+- kotpass on ART: its XML parser and the crypto providers it reaches (AES, HMAC-SHA256, GZip) on Android 11 to 17, rather than the JVM.
+- One fingerprint per fill, add, remove and move write, and no second prompt from the Keystore after the first.
+- A move of real legacy entries from a phone that ran an earlier build: one prompt per entry, one more for the write, the old entries gone only after it, and a cancel at any prompt deleting nothing. Whether a new prompt shows cleanly right after the last one closes was not checked.
+- `KeyPermanentlyInvalidatedException` after a new fingerprint enrollment: a fill should answer `vault_key_invalidated`, the settings screen should offer "Start a new vault" behind a confirm dialog, and the file should stay as it was until the owner confirms. On a phone with no vault file and no wrapped key, the first save should replace the Keystore key and save with one fingerprint, and the earlier vault's entries should show as unable to be moved.
+- The time a fill takes to open the file, from the fingerprint to the first typed character. A JVM opens a small own file in tens of milliseconds.
+
+The check to make by hand, after installing a debug APK built from this source:
+
+1. On a phone that saved a login and a card with an earlier build, open the phone vault in the app. The "Move 2 entries to the new vault" row shows. Tap it and cancel the second prompt. The row still says 2 entries, and the list below it is unchanged.
+2. Tap it again and approve each prompt. The row goes away, and the list shows the login under its app's name and the card as its brand and last four.
+3. Add a login and a card, and remove one. Each takes one fingerprint.
+4. With an agent paired and the login's app in front, call `list_credentials`, then `fill_credential`. The fill takes one fingerprint and types the password.
+5. Enroll a new fingerprint in the phone's settings, then call `fill_credential` again. It refuses with `vault_key_invalidated`, and the file is still in the app's files.
+6. Open the phone vault. It says a new fingerprint enrollment locked the vault and offers "Start a new vault". Cancel the dialog: nothing changes. Confirm it: the list empties, and adding a login takes one fingerprint and works.
+
+`VaultSequenceTest` checks the order of an operation, the one cipher use, the first-write key race and the orphan rules. `VaultRecoveryTest` checks when the key is replaced and when a new vault is offered, and the reset's order. `VaultMigrationTest` checks the move, and `VaultSafetyTest` the list keys, the switches and the fill check.
+
+On 2026-12-16, quick task 261216-600 replaced the fixed no-go list with a mode for each app: Auto, Ask or Off, set under Rules in the app, with a default for the apps the owner has not set. An app set to Off is refused as `app_off` and one set to Ask as `app_ask`; neither stops the agent. Ask queues a request with a notification, "Agent asks to use <label>", whose Grant sets the app to Auto and whose Deny clears it. Banking, payments, authenticators, SMS, email, password managers, health and children's apps start Off, and while Off they still answer `no_go` and stop the agent. The permission controller and the package installer are always blocked. Every access refusal, held-action answer, capability call, vault fill, Grant and Deny writes one row to a redacted audit log of 200 entries in `phone-audit.json`, which the Rules tab can export or clear. No phone or emulator was used, and `adb` was not run. The JVM tests cover the access answers, the action sites, the capability and vault checks, the audit log, the backup rules and the Rules tab's copy and helpers.
+
+Not checked:
+
+- Package visibility on a real phone: whether the new `<queries>` entries let `launchableFrom` resolve the default home app (One UI Home on the S24, the Pixel launcher) and the enabled keyboards (Samsung Keyboard, Gboard). If home does not resolve, it is still not a launcher app and stays at Auto; only an `open_tab` that names the home package directly would meet a default of Off.
+- `UrlHandlers.of` on a phone with one default browser, with no default (the chooser), and with a verified App Link, for example a mail.google.com link that Gmail opens.
+- Grant and Deny from the notification reaching the bound accessibility service through `PendingIntent.getService`, the path Stop already uses (RESEARCH assumption A2).
+- The owner's tap on Grant tripping the pause latch while the shade is open (`TYPE_TOUCH_INTERACTION_START` with System UI in front). If One UI does not deliver it, every Grant during a live session opens Rules instead, which is the safe side.
+- `openRules()` starting FSB from the service, and `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE` closing the shade, on Android 12 and later.
+- On Android 13 and later without the notification permission, the request notification is dropped, and the Rules tab's pending row is the only place to answer.
+- On Android 11 the request notification is hidden from the lock screen entirely, because a lock-screen action cannot ask for the unlock there.
+- `phone-audit.json` written under the app's files, and left out of a cloud backup and a phone-to-phone transfer.
+- The Rules tab's look on a phone: icon loading while scrolling, the 30-row cap, and the Blocked and Sensitive badges in light and dark.
+  Changed on 2026-12-16 by quick task 261216-pn4: there is no Blocked badge; check the Sensitive badge and the two system rows instead.
+
+The checks to make by hand, after installing a debug APK built from this source:
+
+1. The Rules tab lists launcher apps with their icons and no package names. Search filters by label. The home app and the keyboard have no row.
+2. An app set to Off is refused as `app_off`, is missing from `list_tabs`, and does not stop the agent.
+3. An app set to Ask is refused as `app_ask`, and the notification "Agent asks to use <label>" appears once.
+4. On the lock screen the notification hides the label, and Grant asks for the unlock (Android 12 and later).
+5. With the agent connected and not paused, a Grant from the notification grants nothing and opens FSB on Rules over a closed shade, on Android 12 and later as well (the service start from a notification action, then the activity start). A Grant tapped by the owner, which trips the pause latch, grants at once.
+6. The agent, expanding the shade and clicking Grant itself, does not grant.
+7. After Grant the app is Auto and the agent's retry works.
+8. After Deny, a looping agent posts no notification for 10 minutes.
+9. `open_tab` to an https URL whose default handler is set to Off is refused `app_off`, and a URL that would show the chooser is refused unless every candidate is Auto.
+10. Gmail at its default Off stops the agent when it comes to the front, as before. Set to Auto it does not, and its session stills are recorded (binding answer 3). Superseded on 2026-12-16 by quick task 261216-pn4: Gmail is Auto out of the box, and Off no longer stops the agent.
+11. The two system screens show as Blocked with disabled controls, and on the S24 Ultra the permission controller's package ends in `permissioncontroller`. Superseded on 2026-12-16 by quick task 261216-pn4: both are switchable rows, Auto by default.
+12. Export log writes `fsb-phone-audit-<date>.json` where the owner picks, and Clear log asks first.
+13. A Grant from the notification reaches `onStartCommand` (RESEARCH assumption A2).
+
+On 2026-12-16, the review fixes of quick task 261216-600 widened the access check past the window in front. A screenshot or a still paints black over every shown window whose app is Off, Ask or a no-go app, using the window list the snapshot uses, and refuses with that app's code when a window's bounds or its contents cannot be read. A coordinate tap, scroll or drag is hit-tested against the same list, the drag at both ends, and refused with the code of the app under the point. Recents is recognised by Launcher3's `overview_panel` id and refuses a capture. An app installed after the last catalog read is covered by the default through a cached `getLaunchIntentForPackage` check, and a package-added receiver reads the catalog again. Grant and Deny from the notification stop the service they started. A dropped socket or a prompt no one answered writes `cancelled` or `timeout` to the audit log instead of `declined`. No phone or emulator was used, and `adb` was not run. The JVM tests cover the mask and hit-test helpers, the launcher check, the request routing and the audit words.
+
+Not checked:
+
+- Whether `AccessibilityWindowInfo.getBoundsInScreen` matches the screenshot's pixels in split screen, a pop-up window and picture in picture, on the S24 Ultra and a Pixel, including with display cutouts and a taskbar.
+- Whether `overview_panel` is the Recents id on One UI Home and on the Pixel launcher. If it is not, Recents thumbnails are not refused, only masked where an app's window is listed.
+- How often a split-screen or pop-up window has no root node on One UI, which refuses the capture after the retries.
+- The package-added receiver firing for an install from Play, from `adb install` and from a file manager, and `getLaunchIntentForPackage` resolving a new app under the `<queries>` launcher entry.
+- The "Request no longer pending" toast shown from the service, and the service stopping after a notification Grant or Deny while the accessibility service stays bound.
+
+The checks to make by hand, after installing a debug APK built from this source:
+
+14. With an Auto app and an Off app in split screen, `get_screenshot` shows the Auto app and a black Off half; a `cdpClickAt` on the Off half is refused `app_off` and nothing is tapped.
+15. With an Ask app in a pop-up window over an Auto app, a drag that starts in the Auto app and ends in the pop-up is refused `app_ask`.
+16. With Recents open, `get_screenshot` is refused.
+17. Install a new app from Play while the agent is paired, with the default set to Off. Bring it to the front: it is refused `app_off` without opening the Rules tab first.
+18. A Grant from the notification on a request that already expired shows "Request no longer pending" and clears the notification.
+19. A held send left unanswered for a minute writes `timeout`, and one held when the connection drops writes `cancelled`, in the exported audit log, never `declined`.
+
+On 2026-12-16, quick task 261216-9nc made the app open on the control panel's Overview whenever the phone is bound. With no pairing it opens on the pairing page, whose second button is now Control panel, so the panel and its Rules tab open without a pairing; the Bound page is gone. The Overview estimates the agent's usage on the phone, at the bridge: text at 4 characters per token, screenshots by Anthropic's resize rule for the priced model, and cost at FSB's list prices for the agent's default model, which the hub now stamps on each frame as the client name. It shows that usage for today, 7 days or 30 days, the binding's time left, and a red Kill Switch while the accessibility service runs. The foreground notification is red, reads "<state>. Kill stops the agent and turns FSB off.", has a Kill action, asks Android 12 and later to show it at once, and is posted again when the owner swipes it away. The app asks for the notification permission once, from the pairing page, and only while FSB is off in Accessibility, because that dialog is a blocked screen that would stop the agent. The version under Settings is centred. No phone or emulator was used, and `adb` was not run. The JVM tests cover the routing, the meter's arithmetic and prices, the Overview's copy, the notification's text and source, and when the permission is asked.
+
+Not checked:
+
+- Whether One UI colours the `connectedDevice` foreground notification red with `setColorized` (RESEARCH assumption A2). If it does not, the notification is plain and still says Kill.
+- Whether the swipe's delete intent reaches the bound service through `PendingIntent.getService`, and whether `startForeground` from it brings the notification back as the ongoing foreground one rather than a plain one that can be swiped again (RESEARCH assumption A1).
+- How close the estimate comes to the agent's own usage report. It counts the whole frame in both directions, text at 4 characters per token whatever the tokenizer, and a result once OkHttp queues it.
+- On Android 13 and later with the notification permission denied, the notification and its Kill action show only in the Task Manager. Volume down three times and the Kill Switch in the app still stop the agent.
+- Whether a re-post after a swipe sounds or vibrates (review IN-08). `setOnlyAlertOnce(true)` keeps an update to a notification that is still showing quiet. After a swipe the notification is gone, so the re-post is a new post on the `fsb-agent` channel, which alerts at default importance and may do so once per swipe. If it does, the fixes are a new silent channel (a new id, with the old one deleted, which resets the owner's settings for it) or `setSilent(true)` on the re-post only. Neither was made without a device to check it on.
+
+The checks to make by hand, after installing a debug APK built from this source:
+
+1. With the phone bound, open the app from the launcher: the brand fold plays, then the control panel's Overview shows. With no pairing it opens on the pairing page, whose row reads Accessibility settings and Control panel. Control panel opens the panel unpaired, the Rules tab included, and Back returns to the pairing page. While bound, Back from the panel leaves the app.
+2. The usage card is a 135 degree orange gradient in light mode and flat orange in dark mode, with white text. After a short agent session its tokens, requests and cost are close to the agent's own usage report for that session, and the Today, 7 days and 30 days chips change the numbers and the labels.
+3. The Kill Switch shows only while FSB is on in Accessibility. Tapping it stops the agent, removes the pairing and turns FSB off in Accessibility.
+4. The notification is red on One UI and on a Pixel (RESEARCH assumption A2), reads "Bound. Kill stops the agent and turns FSB off." while bound, and its Kill action does what the Kill Switch does.
+5. On Android 14 and later, swipe the notification away. It comes back at once, red and ongoing, as the foreground notification (RESEARCH assumption A1). After a kill, nothing comes back.
+6. The notification shows at once when FSB is turned on in Accessibility, with no delay of several seconds.
+7. On a fresh install on Android 13 or later, the first open with FSB off in Accessibility asks for the notification permission once, after the splash, and never again whatever the answer. With FSB on in Accessibility, including on a cold start before the service connects, the dialog never shows and the agent is not stopped.
+8. The version at the bottom of Settings is centred.
+9. A Claude Code session is stamped `Claude` by the hub, and the Overview's footnote prices it at Claude Opus 4.7's list price.
+
+The code review's fixes, made the same day, add these checks. None was run on a phone.
+
+10. With the control panel open, turn FSB on in Accessibility and come straight back: the Kill Switch shows as soon as the service connects, with no need to leave and reopen the panel. Turn FSB off in Accessibility and come back: the button is gone.
+11. On Android 13 or later, after updating from a build that never asked, with a pairing stored and FSB off in Accessibility, open the app so the notification dialog shows over the pairing page. Without answering, press Home, turn FSB on in Accessibility, and return to FSB from recents. The dialog is in front, the agent is not stopped, and the pairing is kept. Answer it, and a permission screen brought to the front afterwards stops the agent as before.
+    Superseded on 2026-12-16 by quick task 261216-pn4: a permission screen in front no longer stops the agent; the rest of this check stands.
+12. On a fresh install on Android 13 or later, leave the app during the splash. The notification dialog does not show until the pairing page is back in front.
+13. Unpaired, open the control panel, tap Scan pairing QR, scan a code and tap Allow pairing. The Overview says the request was sent, or that the code expired, or that FSB must be turned on in Accessibility first, or that the Wi-Fi pairing failed.
+14. While bound, tap Pair a new terminal and pair again. The Binding tile shows the new binding's time left, about 59 d, as soon as the pairing lands, without leaving the panel.
+15. After a Kill, open Control panel from the pairing page and go to Sessions. It asks for FSB to be turned on to list the recorded sessions, rather than saying there are none.
+16. On a phone about 360 dp wide at font size 130 percent, a large token count shrinks to fit its tile instead of ending in an ellipsis.
+17. While paired, turn FSB off in Accessibility, not with the Kill Switch, and open the control panel. The header reads FSB off, and the Overview says the phone is paired but FSB is off.
+18. Leave the Overview open across midnight. Within a minute, the Today figures start again from the new day.
+19. On Android 14 and later, swipe the notification away several times. Note whether each re-post sounds or vibrates (review IN-08, under Not checked above).
+
+On 2026-12-16, quick task 261216-fhw fixed the app's own screens to portrait with `android:screenOrientation="portrait"`: the pairing page and control panel, the phone vault, the pairing QR scan and the reply-sharing screen. Turning the phone no longer rotates or recreates them. The approval sheet is left free, because it is shown over the app the agent drives, and fixing its orientation would rotate that app mid-action, change its layout and invalidate the agent's refs. The code does not handle a rotation itself: dark mode, font size, language and split-screen resizing still recreate these screens as before, and a fold still recreates the control panel mid-splash, so check 5 under 261216-302 now applies to a fold only. No phone or emulator was used, and `adb` was not run.
+
+Not checked:
+
+- Any phone. The S24 Ultra, a Pixel and a Samsung were not used.
+- Large screens, which are out of scope. On Android 16 and later, an app that targets SDK 36 has its orientation ignored on a display whose smallest width is at least 600 dp, such as a tablet or the inner screen of a foldable, so these screens rotate there. The temporary opt-out property goes away with API 37, so it was not added.
+- Split screen and pop-up view, where Android ignores a fixed orientation and these screens resize as before.
+- The camera preview on the QR scan screen held in portrait while the phone is turned, and a code scanned with the phone on its side.
+
+The checks to make by hand, after installing a debug APK built from this source, with auto-rotate on:
+
+1. Open the app on the pairing page and turn the phone to landscape. The page stays portrait. Do the same on each of the control panel's tabs, the phone vault, the pairing QR scan and the reply-sharing screen. Each stays portrait, and a half-typed field keeps its text.
+2. Open an app that shows landscape, such as a video player, and have the agent start an action that asks for approval. The approval sheet shows over it, and the app behind stays in landscape. Approve or deny, and the app is still in landscape with its layout unchanged.
+
+`ScreenOrientationTest` checks that every screen in the manifest but the approval sheet declares portrait, that the approval sheet declares none and stays translucent, that a screen added later without portrait fails, and that no activity declares `configChanges` and no source sets `requestedOrientation`.
+
+On 2026-12-16, quick task 261216-cvu gave the vault its own tab in the control panel, fourth of five, under Font Awesome's vault glyph. The owner's vault screens moved there from VaultActivity, which now only shows the agent's biometric prompt. A 6-digit PIN locks the tab: a PBKDF2 verifier in its own prefs, kept out of backup and transfer, with FSB's throttle. The tab locks when the app's screen stops for anything but a configuration change, when the screen goes off, and on Lock Vault; it stays unlocked only across a vault file picker the tab opens, for up to 5 minutes. The PIN never protects a key: every value still needs one biometric. While the tab shows, its window is blocked from capture and the agent is refused, as it is while a vault file picker is open. Forgot PIN and Delete vault delete the vault file, its key and index, and the earlier vault's entries, then forget the PIN. No phone or emulator was used, and `adb` was not run. The JVM tests cover the PIN store and its throttle, the picker hold, the surface the service reads, the reset order, and the sources' wiring.
+
+Not checked:
+
+- Any phone. The S24 Ultra, a Pixel and a Samsung were not used.
+- Whether a biometric prompt started from the tab stops the control panel's activity on One UI (RESEARCH assumption A7). If it does, the tab locks behind every prompt.
+- The PBKDF2 calibration on a phone. It targets about 250 ms and never goes below 100,000 iterations.
+
+The checks to make by hand, after installing a debug APK built from this source:
+
+1. The Vault tab and every dialog it opens are black in a screenshot and in a screen recording. Overview, Sessions, Rules and Settings are not.
+2. Leaving the app, with Home or Recents, locks the tab. Coming back shows Locked.
+3. Turning the screen off locks the tab, including while a vault file picker the tab opened is in front.
+4. A biometric prompt started from the tab, for a delete or a move, does not stop the control panel, so the tab is still unlocked when the prompt closes (RESEARCH assumption A7).
+5. Pressing Lock Vault, or turning the screen off, while a prompt or a legacy move is in progress cancels it, and no further prompt appears.
+6. The vault icon's size and tint beside the other four tab icons, and in the status card's orange box.
+7. TalkBack reads each row of digit boxes as one PIN field named by its label, and each box as "Digit N of M".
+8. Forgot PIN and Delete vault leave a Not set up tab, with no entries and no row for the earlier vault's entries.
+9. Moving the earlier vault's entries still works from the tab, one prompt per entry and one to save.
+10. After a new fingerprint enrollment, the tab shows the new-vault panel, and Start a new vault works from it.
+
+Task 2 of the same quick task added FSB's login and card forms, the credential rows, Show, Edit and "Groups agents can use" to the tab. The forms follow FSB's saveLoginModal and saveCardModal, with an app picker first: a new login or card needs an app. Show reads one value behind one biometric and displays it for 10 seconds. Edit reads the entry behind one biometric and saves it behind another, in place, with the old copy in its history. The groups screen ticks groups in a tree with FSB's root exception and stores the unticked ones. No phone or emulator was used, and `adb` was not run. The JVM tests cover the form rules, the edit and its history, the group ticks, the index's group tree, and the sources' wiring.
+
+11. Add a login and a card with every field filled. An agent's `list_credentials` and `list_payment_methods` show their metadata only: title, username, app, group; brand, last four, holder and expiry. Never a password, number or code.
+12. Show password and Show card number each ask for one biometric and display the value for 10 seconds. It clears sooner on leaving the tab, on Lock Vault and on a screen-off, and it cannot be selected or copied.
+13. Edit asks for a biometric to open the form and another to save. The entry keeps its place in the list, and in KeePassXC after an export, with the old copy in its history.
+14. The app picker lists launcher apps with their icons, searches by name and shows 30 at a time. A no-go app left Off is missing from it. Login and card rows show the app's icon, or a letter tile for an entry with no app. Changed on 2026-12-16 by quick task 261216-pn4: no app is missing for its mode, so a banking app now appears in the picker; an app set to Off or Ask still appears, as before.
+15. Unticking a group in Groups agents can use hides its entries, and those of every group inside it, from `list_credentials` and `list_payment_methods`. Unticking "Not in a group" hides only the entries in no group. Their rows say "Hidden from agents".
+16. The group and month dropdowns, and the app picker, are black in a screenshot.
+17. On a vault saved before this task, Groups agents can use shows Load groups, which asks for one biometric and then lists the groups.
+
+Task 2b of the same quick task made the PIN 6 digits only, with no length to choose (amendment 17), and added an optional fingerprint unlock of the tab (amendment 18). The switch, "Unlock with fingerprint or face", is off by default and turns on only after one prompt over a new Keystore key, `fsb.phone.vault.tab`, succeeds. That key needs a strong (Class 3) biometric for every use, a new enrollment invalidates it, and it protects nothing: encrypting a fixed token is the proof, and nothing is kept. While the switch is on, the Locked tab opens the prompt by itself once per lock, with "Use PIN" as its other button, and offers "Unlock with fingerprint". A success unlocks only in the lock it started in. The PIN stays the fallback, and Change PIN and Export still ask for it. Forgot PIN, Delete vault and Start a new vault delete the key and turn the setting off. No phone or emulator was used, and `adb` was not run. The JVM tests cover the 6-digit rule, the setting, the unlock's generation check, and the key's spec and the tab's wiring from their sources.
+
+18. Turning the switch on asks for one fingerprint, and only a fingerprint read through to the end turns it on. Cancel leaves it off.
+19. With the switch on, leaving the app or turning the screen off, then coming back to the Locked tab, opens the fingerprint prompt once by itself, and a fingerprint unlocks the tab. Pressing Lock Vault does not open it. The prompt does not stop the control panel, so the tab is unlocked when it closes (RESEARCH assumption A7).
+20. Use PIN closes the prompt, and the PIN boxes take the PIN.
+21. After a cancel, the prompt does not open by itself again until the next lock. Unlock with fingerprint still opens it, also during a wrong-PIN wait.
+22. Adding a fingerprint in Android settings, then coming back, turns the switch off with "Your fingerprints changed. Enter your PIN, then turn on fingerprint unlock again.", and no prompt opens.
+23. On a phone with no fingerprint enrolled, the switch is disabled with "Set up a fingerprint in Android settings to use this."
+24. On the S24 Ultra, the prompt offers the fingerprint only, never Samsung's face unlock, which is Class 2.
+25. After Forgot PIN, Delete vault or Start a new vault, the switch is off, and turning it on asks for a fingerprint again.
+26. On a 360 dp phone, the six PIN boxes on the Setup and Locked tab keep their 44 by 52 dp; inside the Change PIN panel they shrink a little to fit.
+
+Task 3b of the same quick task added Import .kdbx and Export .kdbx to the tab, and Import .kdbx to the Setup tab, after Set Up Vault. The import opens a database and an optional key file through the system file picker, for any type, under the picker hold, reads both capped, and opens the file on its own thread while the screen is kept on; above about 120 s it asks first. Its preview follows FSB's, with Merge or Replace, "Groups agents can use", what agents could use after it, and app suggestions, and the import runs behind one biometric. The export asks for its password, then the PIN again, never a fingerprint, calibrates Argon2d to about a second, makes the file behind one biometric, and only then opens the save picker; a write that fails, or a document that comes back after a lock, is deleted. A run that changes the vault counts one change since the last export, and the nudge, "Save a backup now", follows FSB's needsBackup. Import, Export and the nudge are hidden after a new fingerprint enrollment. No phone or emulator was used, and `adb` was not run. FSB's own engine opened an export the phone's code wrote, on the build machine only. The JVM tests cover the passphrase, the file name, the calibration, the nudge, the export's file, the change count, and the sources' wiring.
+
+27. Import FSB's own export, then a KeePassXC file with no key file and one with a key file. Each preview's counts match the file, and the entries land in the tab and in `list_credentials` as the groups ticked allow.
+28. The time to open the Argon2 and AES-KDF fixtures on the phone, and on a file slow enough to pass 120 s, the question with its minutes, Continue and Cancel.
+29. The screen stays on while a slow file opens, and dims as usual once it is open, refused, cancelled or left.
+30. After the import and export pickers, the tab is still unlocked. Staying away in the picker for 5 minutes or more locks it.
+31. Turning the screen off while a picker is open locks the tab.
+32. The agent is refused while a picker the tab opened is in front.
+33. An export opens in KeePassDX and in FSB with its password, and the save picker offers the FSB-vault-YYYY-MM-DD.kdbx name (RESEARCH A9).
+34. A write that fails, for example to a provider that refuses it, leaves no empty file behind, and the tab says the file was not saved.
+35. "Save a backup now" shows once the vault has entries and no export, and clears after an export. After an export, the line shows its date.
+36. After a new fingerprint enrollment, Import, Export and the nudge are hidden, and the new-vault panel points to importing an earlier export.
+
+The review fixes of the same quick task keep every shown secret out of the accessibility tree: Show, the forms' eye lines and the export's generated passphrase are drawn for the eye only, and TalkBack hears "Password shown", "Card number shown", "Security code shown" or "Passphrase shown" instead. They also stop an import when the tab locks or the screen goes off, keep the screen on only while a file is checked, opened and read, cap a database's nesting and open it on a 16 MiB thread, restart a PIN wait in full after a reboot, and time the export's key derivation twice. No phone or emulator was used, and `adb` was not run.
+
+37. With TalkBack on, a shown value, a form's eye line and the export's passphrase are heard as "Password shown", "Card number shown", "Security code shown" or "Passphrase shown", never as the value.
+38. A `uiautomator dump` taken while a value or the export's passphrase is shown holds neither.
+39. A touch on any of the tab's own prompts during a live agent session does not pause the agent.
+40. On One UI, the fingerprint auto-prompt does not loop when the prompt stops the activity.
+41. A wrong-PIN wait that is running when the phone reboots starts again in full.
+42. Locking the tab or turning the screen off while an import derives its key stops the import at once.
+43. The screen stays on while an import checks, opens and reads the file, and not while it waits at the consent question.
+44. A second file opened behind a slow one shows "Waiting for the previous file to finish opening...".
+45. A database nested 244 levels deep opens on the phone.
+46. The export's two timing runs, and the key-derivation iterations they give, on the phone.
+
+On 2026-12-16, quick task 261216-hhy expanded the Settings tab of the control panel from five controls to five groups: Appearance, Connection, Sessions and storage, Agent and safety, and Data and about, with the version line last. The new choices are kept in a `phone-settings` prefs file, excluded from backup and transfer, and go through the same draft and Save bar. Reconnect automatically off stops the retries after a drop, and the header, the notification and the Overview then say Disconnected, with a Reconnect button. Unpair strips only the stored secret and a pending pair, closes the socket without stopping the service, ends the open session as partial, and always lands on the pairing page. Retention (7, 30 or 90 days) and the storage limit (128, 256 or 512 MB, counted in MiB) reach the recorder at every sweep. Volume down ×3 off releases the media session. Ordinary approval prompts close at 10, 15 or 20 s, never later than 20 s, where they stayed open 60 s before, past the server's 30 s wait; card-payment and capability prompts keep a 40 s deadline that their own timers beat. Screenshot detail sets the agent capture's short edge to 720 or 1080 px with no upscale, so a landscape capture at Standard is now 1560 x 720 rather than 720 x 332. Price as, Delete all recordings, Clear app memory, Reset usage metrics, a Notifications switch, an Accessibility settings button and Open-source licences were added. No phone or emulator was used, and `adb` was not run.
+
+Not checked:
+
+- Any phone. The S24 Ultra, a Pixel and a Samsung were not used.
+- No emulator.
+- `adb` was not run.
+
+The checks to make by hand, after installing a debug APK built from this source:
+
+1. The five groups appear in order, with the version line last, inside Data and about. A change shows the Save bar, and Discard puts each choice back. The two Screenshot detail chips, "Standard" and "Sharper", fit on one row on a phone about 360 dp wide at font scale 1.3, and the hint under them names 720 and 1080 px.
+2. Turn Reconnect automatically off and save, then stop the terminal's server or pull the cable.
+   - The header reads Disconnected, with a grey dot.
+   - The notification reads "Disconnected. Kill stops the agent and turns FSB off.".
+   - Nothing retries. Overview says "Disconnected. Reconnect automatically is off." and shows Reconnect. Start the server and tap Reconnect, and the header reads Bound.
+   - Turning the switch on while disconnected reconnects by itself.
+3. Unpair lands on the pairing page in each of three cases:
+   - while bound, from the Settings tab;
+   - after opening Rules from an app-access request notification and then going to Settings;
+   - with FSB turned off in Accessibility and a binding still stored, from the control panel opened on the pairing page.
+
+   In each case:
+   - FSB's Accessibility state is unchanged;
+   - Sessions still lists the recordings;
+   - the vault still opens;
+   - the terminal's `list_browsers` shows the phone under `otherDevices` until `pair --phone --forget`;
+   - the same terminal pairs again with a new code, without restarting the service.
+
+   Unpair once more while an agent session is live: the socket closes, and the session's row is kept as partial.
+4. Keep recordings for 7 days: a recording older than 7 days goes at once on Save, and the Rules tab's Session playback line says 7 days. Storage limit 128 MB with more than 128 MiB kept: the oldest recordings go at once on Save.
+5. Delete all recordings during a live session asks once and shows its toast. The live session keeps recording and appears afterwards.
+6. Clear app memory asks once and shows its toast. The agent's memory search on the phone returns nothing, and the vault and recordings stay.
+7. Volume down ×3 off and saved:
+   - a triple press does nothing, and no FSB media session shows in the system media controls or in `dumpsys media_session`;
+   - the Kill Switch caption drops its volume sentence;
+   - the Kill Switch and the notification's Kill still stop the agent;
+   - turn it on again, and the triple press stops the agent without restarting the service.
+8. Approval timeout 10 s:
+   - an ordinary held action's sheet closes after 10 s, and the agent receives the refusal before its 30 s wait;
+   - a card payment's sheet left unanswered still ends as `vault_timed_out` at about 40 s.
+9. Screenshot detail:
+   - Sharper: an agent screenshot is 1080 px on its short edge in portrait, and 2340 x 1080 in landscape on an FHD+ screen;
+   - Standard in landscape: the screenshot is 1560 x 720, and in portrait it stays 720 px wide;
+   - recording stills stay 720 px wide at either setting;
+   - Overview's screenshot tokens change accordingly.
+10. Price as a model: the dialog lists each agent's default first, then the priced models, and a saved choice shows on the row with its id in monospace. New calls are priced at it, and earlier days are unchanged.
+11. Reset usage metrics asks once and shows its toast. Overview reads zero, and Price as stays.
+12. Notifications, on Android 13 or later:
+    - never asked, with FSB on: the system dialog shows, the agent is not stopped, and agent requests are refused while it shows;
+    - afterwards the switch opens the app's notification settings, and it reads right on return.
+13. Open-source licences: the list opens, each text opens full screen, and the ML Kit text scrolls to its end.
+14. Accessibility settings opens Android's Accessibility settings.
+
+The JVM tests cover the settings store and its defaults, the bridge's skipped retries and `unbind()`, the gate's clamp and its two own deadlines against the server's waits, the screenshot sizes, the media session holder, the clears and the reset, the Settings words and wiring from their sources, and the licence list against `android/app/build.gradle.kts` (`LicencesTest`).
+
+The review fixes of quick task 261216-hhy end the on-screen pill's session when a dropped link is not retried, refuse an approved action that could no longer answer inside the server's wait with `approval_expired`, read a stored setting of the wrong type as its default, close the socket before Unpair clears the secret and do Unpair's file work off the main thread, stop the bridge's thread on every stop, and save Settings off the main thread. The volume hint names the notification's Kill only while it can show, the Unpair confirm has one text for each case, Price as is read off the main thread, the screenshot chips read "Standard" and "Sharper", and the licence list names the Public Suffix List OkHttp ships, under the Mozilla Public License 2.0. No phone or emulator was used, and `adb` was not run.
+
+15. With Reconnect automatically off, drop the link during an agent session (pull the cable or stop the server). The pill over the driven app goes away instead of saying "Reconnecting to terminal", and the header and notification say Disconnected.
+16. With Reconnect automatically on, drop the link, then turn the switch off before the retry fires, within about 2 s. The phone does not reconnect by itself, and Overview shows Disconnected with Reconnect.
+17. With the link dropped and the switch off, tap Reconnect twice quickly. Overview does not flash back to Disconnected while the dial runs. With an expired binding, Reconnect goes away instead of staying up and doing nothing.
+18. Unpair from Settings with FSB on. The tap does not hitch the screen, the app lands on the pairing page, and `fsb-device-session` holds no `secret=` line. Repeat with FSB off in Accessibility.
+19. Unpair, then Kill or turn FSB off. No `fsb-phone` thread remains in the app's process.
+20. With the approval window at 20 s, have the agent tap something that asks for approval and approve at about 18 s: the tap runs and the agent gets its result before the server's 30 s. A 10 s click and hold approved after about 14 s comes back as `approval_expired` and does not run.
+21. Delete all recordings with saved sessions present: the toast counts them. With only recordings that no session lists, the toast gives their count instead of "Nothing to delete".
+22. With notifications allowed, the hint under Volume down ×3 reads "Kill Switch on Overview always works, and Kill in the notification works while notifications stay on.". Turn FSB's notifications off, or block only the Agent channel, and come back: the hint says the notification shows no Kill, and the Notifications switch reads Off. With Volume down ×3 also off in the draft, the hint shows in the warning hue. Turning notifications back on is followed on return.
+23. With FSB off in Accessibility and a Price as model stored, open the control panel: the Settings row shows that model, after "Loading" at most briefly. Change another choice and Save: Price as is unchanged.
+24. The Unpair confirm says "disconnects from the terminal. FSB stays on in Accessibility." when bound with FSB on, and "It is not connected to the terminal now. FSB stays off in Accessibility." with "turn FSB on and scan a new code" when FSB is off and a binding is stored. Both name `pair --phone --forget android-xxxxxxxx`. Unpair appears together with the Connection rows, never before them.
+25. Unpair lands on the pairing page when bound, after a Rules request, and with FSB off. A Rules request notification opened while bound still opens the Rules tab.
+26. Confirm Delete all recordings, Clear app memory or Reset usage metrics, then switch to Overview at once. The toast still shows.
+27. With FSB on, tapping Allow or Don't allow in the notification permission dialog the Settings switch opens leaves the agent paused, not stopped, and Resume agent on Overview continues it.
+28. Under Open-source licences, "Public Suffix List, in OkHttp" comes right after OkHttp, and its licence opens the MPL 2.0 text.
+29. Accessibility settings, and the Notifications switch's settings page, still open their pages on a normal phone. The guard only adds a toast where a page is missing.
+30. Save in the Settings tab does not hitch the screen, and "Settings saved" shows once the choices are stored. A failed Delete all recordings says "Could not delete the recordings".
+
+On 2026-12-16, quick task 261216-pn4 made every app Auto out of the box, at the owner's request. Nothing is blocked. Off and Ask only refuse, as `app_off` and `app_ask`, and no app coming to the front stops the agent. Banking, email and the other sensitive apps carry a Sensitive badge only. The permission controller and the package installer are switchable rows under Rules, shown when the phone has one of their names, and Auto until the owner sets them on their own rows, whatever the default. Every executed agent tap, typed text, `cdpScrollAt` and key press other than Back, Home or Recents in them raises the on-phone approval sheet, whatever the button says; a snapshot, a screenshot, focus, a list scroll and leaving do not. A list scroll there runs the list's own scroll action, and its swipe is refused. A tap at a point, or on an element by ref, on one of those screens that is not the app in front, in split screen or a pop-up window, is refused as `system_screen_not_in_front` before any sheet opens, and nothing is touched. The gesture sink lets a touch land on either screen only while the action the owner approved there is dispatched, so a ref's fallback tap or a touch decided for another app never presses a button there. A touch on a window the phone cannot read yet, as a dialog is right after it opens, waits briefly and is then refused, and the sink checks a stroke's start again once the pill has stood aside. A stop, a Pause or the owner's touch during any of those waits sends nothing. FSB's own camera and notification asks still refuse agent requests while they are open. Modes stored before this task were not migrated, so an app the owner once set to Off stays Off. A banking app can now hold a saved login, and an app set to Off or Ask still can, as before. No phone or emulator was used, and `adb` was not run. The JVM tests cover the access model with and without a store, the sheet for both screens and the reads, scrolls and leaving it does not hold, the split-screen point check and the sink's backstop, the stops left in the service's sources, the Rules tab's system rows and their four package queries, the vault's save rule, the owner's copy and the agent's words. The server's tests pin the phone prompt.
+
+1. On a fresh install, Gmail, Google Messages (`com.google.android.apps.messaging`) and a banking app show Auto under Rules with a Sensitive badge. Samsung Messages (`com.samsung.android.messaging`) shows no badge. The agent can read and act in all of them.
+2. Rules shows Permission controller and Package installer as rows set to Auto, with no Blocked badge; their controls appear once the phone has read which of their names it has, with no flash of another mode. Set Package installer to Off, bring the installer to the front (by opening an APK, for one), and have the agent call `get_page_snapshot`: it is refused `app_off`. Set the row back to Auto, and the same call succeeds. To record the package names the phone has, the owner runs `adb shell pm list packages | grep -E 'permissioncontroller|packageinstaller'` on the Mac. If neither of a row's two names is listed, that row's Off or Ask has no effect on this phone, though the approval sheet still covers the screen by the ending of its name: record it as a known limit.
+   Changed later on 2026-12-16 by the second round of 261216-pn4's review fixes (WR-02): a row neither of whose names the phone has is now hidden, rather than showing a stored Off or Ask that the phone's own screen does not answer. If a row is missing, record the screen's name from the same `pm list packages` output; Off and Ask cannot be set for it, and the approval sheet still covers it.
+   Changed later on 2026-12-16 by the third round of 261216-pn4's review fixes (IN-05): the Apps intro now names the two screens "where this phone has them". A known limit remains: when one of a row's names is installed but the screen itself runs under another name, the row shows that name's mode, which the screen does not answer. If `pm list packages` lists both a row name and another name ending in `permissioncontroller` or `packageinstaller`, open that screen and have the agent call `get_page_snapshot`, whose header names the package in front, and record it.
+3. Opening the package installer or a runtime permission dialog during an agent session does not stop the agent, unpair it, or turn FSB off in Accessibility.
+4. The agent's tap raises the approval sheet. Record the wording One UI shows:
+   - in a permission dialog: Allow, While using the app, Only this time and Don't allow;
+   - in the installer: Install, Update, Update anyway and the uninstall OK.
+
+   After the owner approves, the tap reaches the permission dialog or the installer and acts there. The held call does not end as `confirmation_target_changed`, which the approved run answers when the foreground is no longer the gate's package (`PhoneAccessibilityService.kt`, the held run in `gate.onResolved`). Record whether the dialog survives FSB's sheet coming over it. A snapshot, a screenshot, a list scroll, Back or Home there does not raise the sheet; `press_key` with `enter` does.
+5. In split screen or with a pop-up window, an agent's coordinate tap or drag on a permission dialog or installer window that is not the app in front is refused `system_screen_not_in_front`, and nothing is tapped. A `cdpScrollAt` on that window, and a `click` on one of its elements by ref, are refused the same way, with no sheet.
+6. With Gmail set to Off, an agent call in Gmail is refused `app_off`, Gmail in front stops nothing, and its stills show "Nothing was recorded here: an app set to Off or Ask, the recent apps screen, or a window the phone could not read was on screen". A still taken on the recent apps screen shows the same slate.
+7. With the Permission controller row set to Off, the agent's tap there is refused `app_off`, and no sheet opens.
+8. After updating over a 261216-600 build where Gmail was set to Off, Gmail is still Off.
+9. FSB's own notification ask from Settings, and the camera ask while pairing: agent requests are refused while each is open, and nothing stops.
+10. An app set to Off still shows its notifications to the agent in the shade. This is the README's known limit, and nothing is to be fixed.
+
+The code review's fixes, made the same day, add these checks. None was run on a phone.
+
+11. A short sideways `cdpScrollAt`, about 80 px, on "While using the app" raises the approval sheet, and nothing is granted before the owner approves.
+12. With an Auto app in front and a permission dialog over part of it in a pop-up window, an agent `click` by ref on an element of that app whose centre lies under the dialog does not press the dialog's button: its fallback tap is refused.
+13. In a permission dialog or the installer, `scroll` moves a list that takes the scroll action and otherwise does nothing; no swipe lands on a button.
+14. Set Permission controller to Ask. The agent's tap in a permission dialog is refused `app_ask`, and a Pending request labelled Permission controller appears. Tap Grant: the row reads Auto, and the agent's next tap there raises the approval sheet.
+15. Arm a trigger in an Auto app, then set that app to Off under Rules: `get_trigger_status` reports `stopped` with `stopped_reason` `app_off`, and the watch never fires after that.
+16. `navigate` to `app://com.google.android.packageinstaller` raises no approval sheet. On a phone it answers `not-ready`, which is expected: the installer has no launcher entry, so nothing opens. A tap inside the installer, opened another way, still raises the sheet.
+17. With the default set to Off, Permission controller and Package installer still read Auto, and Overview's "Kept from the agent" says the apps that follow the default are kept too.
+
+The second round of review fixes, made the same day, adds these checks. None was run on a phone.
+
+18. In an Auto app, have the agent tap a control that asks for a permission, such as a camera button, and send a `cdpClickAt` at where "While using the app" will be in the same turn. The second call is refused `system_screen_not_in_front` or raises the approval sheet, and nothing is granted before the owner approves. Repeat it a few times, since it is a race.
+    Changed later on 2026-12-16 by the third round of 261216-pn4's review fixes (IN-01, IN-03): the call may also answer `not-ready`, and that passes too. A dialog whose tree arrives while the executor waits for the point is now read as the permission screen and refused `system_screen_not_in_front`. One that opens after those checks is caught by the gesture sink, which answers `not-ready`. If a permission is ever granted with no sheet, record the time between the two calls: a dialog the phone has not listed yet, and a double tap's second tap, are known limits that no window check can see.
+19. Right after `navigate` opens an ordinary app, an immediate `cdpClickAt` or `press_key` `enter` in it goes ahead. A window with no tree yet is waited for, about 0.3 s at most. Record any `system_screen_not_in_front` from an ordinary app in front: it would mean that app's window stayed unreadable.
+20. Drag the pill over the point the agent will tap, then have a permission dialog open just as the agent's `cdpClickAt` at its button is sent. The tap does not reach the dialog: the touch is refused, and the call answers `not-ready`, or it raises the approval sheet. The window is a fraction of a second wide; record whether the race was reproduced at all.
+
+The third round of review fixes, made the same day, adds this check. It was not run on a phone.
+
+21. Have the agent `navigate` to an app and call `scroll` straight after, and touch the screen while the scroll's first swipe waits for the new app's window. No swipe lands after the touch, and the call does not answer success. Repeat it with the Kill switch's volume chord instead of a touch: the agent stops and nothing is touched after the stop.
+
+On 2026-12-16, quick task 261216-pn6 made the phone vault fill as FSB's extension does, with a fingerprint asked only at the Vault tab. The approval sheet keeps only Decline and its confirm button (Allow, Send or Fill card); the Stop in its corner is gone, and the Kill Switch, the notification's Kill and the volume chord still stop the agent. The vault file's key is now wrapped by one of two Keystore keys, and a version field in the stored JSON says which, never the keys that happen to exist: no `"v"` means the old key, `fsb.phone.vault.aes`, which needs a strong biometric for every use; `"v":2` means the new key, `fsb.phone.vault.key`, AES-GCM-256 with `setUnlockedDeviceRequired(true)` and no user authentication, which works only while the phone is unlocked. A brand-new vault starts on the new key. An existing vault is updated once, in the unlocked Vault tab, behind one fingerprint prompt titled "Update the vault to work without a fingerprint": the key is unwrapped with the old key, wrapped with the new one, checked by unwrapping it again, and committed in one write before anything is deleted, and a failed write puts the old wrap back. Dismissing the prompt leaves a card in the tab that offers the update again. On an updated vault, `fill_credential` fills with no prompt, `use_payment_method` fills with no fingerprint once the owner taps Fill card on its sheet, and the tab's Show, Add, Edit, Delete, Import, Export and Load groups ask for no fingerprint; Export still asks for the PIN. Until the update, fills answer `vault_update_pending`, before any card sheet opens. The new key is made and used only while `KeyguardManager.isDeviceSecure()` is true: with no screen lock, fills answer `vault_needs_screen_lock`, the tab says to set a screen lock, and nothing falls back to a key that works while the phone is locked. A locked phone answers `vault_unavailable` and never offers a new vault. `VaultActivity`, the screen that showed the agent's fingerprint prompt, is removed with its manifest entry. The old key stays on the phone while any readable entry of the earlier per-entry vault is left, and a sweep deletes it once none is. No phone or emulator was used, and `adb` was not run.
+
+Superseded by this task. Once a vault is updated, the prompts these name are gone; on a vault not yet updated, each still asks as before.
+
+- 261216-4ct: the "Not checked" bullets "One fingerprint per fill, add, remove and move write, and no second prompt from the Keystore after the first." and "`KeyPermanentlyInvalidatedException` after a new fingerprint enrollment: a fill should answer `vault_key_invalidated`...", and checks 3, 4 and 5. Fills no longer send `vault_key_invalidated`: a vault still on the old key answers `vault_update_pending` first. Check 6 now applies only to a vault not yet updated. Its last clause, "adding a login takes one fingerprint", is superseded too: after Start a new vault, adding a login asks for no fingerprint on a phone with a screen lock (2026-12-16, review IN-03).
+- 261216-cvu: the opening paragraph's "every value still needs one biometric"; check 9's save step ("one to save"), while each moved entry still takes one fingerprint; checks 12, 13 and 17, with the Task 2 paragraph's Show and Edit "behind one biometric"; and the Task 3b paragraph's "behind one biometric", for the import and for the export's file. Checks 10 and 36 now apply only to a vault not yet updated. Check 4 now covers the update prompt and the move's per-entry prompts.
+
+Not checked:
+
+- Any phone. The S24 Ultra, a Pixel and a Samsung were not used.
+- Android 11's handling of an unlocked-device-required key. It is not documented (RESEARCH assumption A1); the screen-lock check and the wrap-and-unwrap test of a fresh key cover either outcome.
+- Samsung or Android 17 quirks for the flag. None were found (RESEARCH assumption A3).
+- Whether the update prompt stops the control panel's activity on One UI (cvu RESEARCH assumption A7). If it does, the tab locks behind the prompt.
+- On Android 12 to 14, removing the screen lock deletes the new key, so an updated vault is lost with it, and a Class 2 face unlock does not re-authorize the key, so fills fail until a PIN, pattern, password or fingerprint unlock. Android 15 and later fixed both.
+- Which exception a locked Android 11 or 12 phone raises for the new key. Below API 33 the Keystore's error code is not public, so a lock error other than `UserNotAuthenticatedException` reads as unreadable there, not locked. It never reads as a lost key.
+
+The checks to make by hand, after installing a debug APK built from this source:
+
+1. The approval sheet shows only Decline and its confirm button (Allow, Send or Fill card), with no Stop.
+2. `fill_credential` fills with no prompt.
+3. `use_payment_method` shows "Fill your card?", then fills with no fingerprint.
+4. An existing vault asks for one fingerprint once in the tab, "Update the vault to work without a fingerprint", then never again. Dismissing it leaves the update card, whose Update vault works.
+5. Locking the phone makes fills refuse, with `vault_unavailable`.
+6. After the update, enrolling a new fingerprint no longer affects fills or the tab's operations. The tab's own fingerprint unlock still turns off, as before.
+7. Legacy entries left before the update can still be moved, one fingerprint each and none to save, and the old key goes only after that.
+8. With no screen lock, the tab says to set one, and fills answer `vault_needs_screen_lock`.
+9. Export asks for the PIN and no fingerprint. Show, Add, Edit, Delete, Import and Load groups ask for none after the update.
+10. A touch on the update prompt during a live agent session does not pause the agent.
+
+`VaultRewrapTest` checks the update's order on fakes, the version field, when the old key may go, the put-back after a failed write, and the new key's spec from its source. `VaultSafetyTest` checks that fills make no prompt, that both new codes answer before the sheet, and that every failure has a tab sentence and a fill code. `ConfirmationGateTest` checks that the sheet has no Stop. The server's `phone-refusal-words` and `phone-surface` tests check the two codes' words and that no phone tool description says biometric.
+
+On 2026-12-16, the deep review of 261216-pn6 was fixed, again with no phone, no emulator and no `adb`. The sentence above that fills no longer send `vault_key_invalidated` is out of date. A fill asks the vault thread, before any card sheet opens and before a login fill starts, whether the key could open the vault, without opening it, and refuses with the code that says why: `vault_needs_screen_lock`; `vault_update_pending`; `vault_key_invalidated` again, for a vault not yet updated whose old key a new enrollment invalidated; `vault_unreadable` for a key that is gone or a vault of a version this build cannot read, which the tab now names; and `vault_unavailable` for a locked phone, or one opened with an unlock the key does not accept, whose words now name face unlock on some phones and ask for a PIN, pattern, password or fingerprint unlock. On Android 12 to 14, a stored vault whose key went with a removed screen lock reads as lost, not as a screen lock to set. A version-2 key the Keystore will not hand out reads as unreadable, never as lost; below API 33 a lock the Keystore reports only by its code still reads as unreadable on the vault thread, and the fill answers `vault_unavailable` once it sees the phone locked, before any sheet. A first write proves its new wrap opens before it commits it. The approval sheet stays exempt from the touch pause until its window is gone. An update prompt that stopped the control panel does not open again by itself on the unlock after that stop, and a prompt a lock cancelled says the screen closed. A call refused while a vault fill is in flight names that fill, not the FSB app's screen.
+
+The checks to make by hand, continuing the list above:
+
+11. Double tap Fill card on the approval sheet during a live agent session. The card fills, and the agent is not paused.
+12. On Android 12 to 14, with an updated vault, remove the screen lock, then set one again. Each fill answers `vault_unreadable` before any card sheet opens, and the tab offers "Start a new vault", with no line asking to set a screen lock.
+13. On Android 13 or 14, with an updated vault, unlock the phone with a Class 2 face unlock only. A fill answers `vault_unavailable` before any card sheet opens, and fills after a PIN, pattern, password or fingerprint unlock.
+14. On a vault not yet updated, enroll a new fingerprint. A fill answers `vault_key_invalidated` before any card sheet opens.
+15. On One UI, if the update prompt stops the control panel (the RESEARCH A7 item under "Not checked" above), dismiss it and unlock the tab again. The prompt does not open by itself; the card's Update vault button opens it.
+16. Turn the screen off while the update prompt is open. Back in the app, the Locked tab says "The screen closed, so nothing was updated.", not "Not updated. The tab offers the update again." On a vault not yet updated, do the same while an operation's prompt is open, Show for example: the Locked tab says "The screen closed, so nothing was shown.", not "Not unlocked, so nothing was shown."
+17. While a login fill is in flight, send the phone another call. It is refused with words that name the vault fill, not the FSB app's screen.
+
+On 2026-12-16, a second review of the 261216-pn6 fixes was fixed, again with no phone, no emulator and no `adb`. A vault not yet updated whose old key is gone, as after its screen lock was removed, now counts as lost, as one a new enrollment invalidated does. The tab offers "Start a new vault" and no update card. A fill answers `vault_key_invalidated` before any card sheet, whatever the screen lock, and never `vault_update_pending`; its words, and the tab's, name a removed screen lock beside a new enrollment. The tab's operations stop on the lock generation they opened in, not only when Compose closes them, since a stopped activity does not recompose: a prompt answered after the tab locked runs nothing and writes no "Not updated" or "Not unlocked" line. A first write's or the update's wrap that throws or fails its check drops the untested new key, and a first write's key commit that fails takes the key back out of memory. The probe also refuses, as `vault_unreadable` before any sheet, a vault file that is missing, empty or over the size limit. It cannot see a file whose content is damaged without decrypting it, which it never does, so such a fill still answers `vault_unreadable` only after the owner approves the sheet. The `vault_key_invalidated` and `vault_unreadable` reasons now end with the owner's step.
+
+Known limit, kept from 261216-cvu: for the old key, `fsb.phone.vault.aes`, an `UnrecoverableKeyException` reads as invalidated, because some keystores report an invalidated biometric key that way. A Keystore that only fails to answer for that key, busy or restarting, therefore shows the new-vault panel on a vault not yet updated and makes fills answer `vault_key_invalidated`. The delete stays behind the confirm dialog and a second check at that moment.
+
+The checks to make by hand, continuing the list above:
+
+18. On a vault not yet updated, remove the screen lock, then set one again. A fill answers `vault_key_invalidated` before any card sheet opens, never `vault_update_pending`, and the tab shows "Start a new vault" with no update card. Its title names a removed screen lock.
+19. If the S24, or any phone, ever shows the new-vault panel, or a fill answers `vault_key_invalidated`, on a vault not yet updated with no new fingerprint enrolled and the screen lock untouched, note it here with the Android version, and do not confirm Start a new vault. That is the known limit above.

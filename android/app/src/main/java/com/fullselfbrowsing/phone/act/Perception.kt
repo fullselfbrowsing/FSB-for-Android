@@ -1,15 +1,15 @@
 package com.fullselfbrowsing.phone.act
 
+import android.view.accessibility.AccessibilityWindowInfo
 import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
 import com.fullselfbrowsing.phone.project.DomProjector
 import com.fullselfbrowsing.phone.project.Fixture
 import com.fullselfbrowsing.phone.project.Projector
 import com.fullselfbrowsing.phone.project.RefTable
-import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.project.WindowFilter
 import com.fullselfbrowsing.phone.safety.DataMark
 import com.fullselfbrowsing.phone.record.SessionRecorder
-import com.fullselfbrowsing.phone.safety.NoGoList
+import com.fullselfbrowsing.phone.safety.AppAccess
 import com.fullselfbrowsing.phone.safety.PasswordMask
 import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
@@ -29,10 +29,16 @@ class Perception(
     var intervalError: Boolean = false
     var passwordVisible: Boolean = false
     var packageName: String = fixture.packageName
-    var captureSink: (() -> String?)? = null
+    /** Takes the agent's screenshot. The argument is true when the agent asked to keep FSB's overlay in it. */
+    var captureSink: ((overlays: Boolean) -> String?)? = null
     var beforeCapture: () -> Unit = {}
     var sheetVisible: () -> Boolean = { false }
     var screenGuard: (Fixture) -> String? = { null }
+    /**
+     * Why the windows on screen besides the one in front refuse a screenshot, as an access code or capture_refused,
+     * or null when the capture may go ahead with those windows painted black (review CR-01 of quick task 261216-600).
+     */
+    var windowsRefusal: () -> String? = { null }
 
     fun handle(raw: String): PerceptionResult {
         val type = EnvelopeCodec.field(raw, "type") ?: ""
@@ -40,7 +46,7 @@ class Perception(
         if (type == "mcp:start-visual-session" || type == "mcp:end-visual-session") {
             return PerceptionResult(success = false, errorCode = "TOOL_REMOVED", text = "")
         }
-        if (tool == "get_task_status" || tool in SafetySupervisor.ABSENT_TOOLS) {
+        if (tool in SafetySupervisor.ABSENT_TOOLS) {
             return PerceptionResult(success = false, errorCode = "TOOL_ABSENT", text = "")
         }
         if (type == "mcp:task-status") {
@@ -50,6 +56,7 @@ class Perception(
                 errorCode = null,
                 status = closed.status,
                 text = closed.status,
+                tool = closed.tool,
             )
         }
         val current = live?.invoke() ?: fixture
@@ -57,8 +64,8 @@ class Perception(
         if (tool == "getText" || tool == "getAttribute") return readNode(current, raw, tool)
         if (type == "mcp:get-dom") {
             val cap = DomProjector.cap(raw)
-            val text = DomProjector.project(current.nodes, cap, secrets)
-            return PerceptionResult(success = true, text = text, elementCount = minOf(current.nodes.size, cap), cap = cap)
+            val elements = projector.collect(current, cap).elements
+            return PerceptionResult(success = true, text = DomProjector.render(elements), elementCount = elements.size, cap = cap)
         }
         if (type == "mcp:capture-screenshot" || tool == "capture_screenshot") {
             return capture(raw)
@@ -72,30 +79,24 @@ class Perception(
         val table = refs
         val key = reference?.let { table?.keyFor(it) }
         if (key == null || table == null) return PerceptionResult(false, "", errorCode = "refStale")
-        fun visible(nodes: List<UiNode>): Sequence<UiNode> = sequence {
-            for (node in nodes) {
-                if (WindowFilter.keep(node) && node.visible && node.packageName == fixture.packageName &&
-                    node.windowId == fixture.windowId
-                ) {
-                    yield(node)
-                    yieldAll(visible(node.children))
-                }
-            }
-        }
-        val node = visible(fixture.nodes).filter { table.primaryKey(it) == key }.take(2).toList().singleOrNull()
-            ?: return PerceptionResult(false, "", errorCode = "refStale")
+        val node = table.locate(fixture.nodes, key)?.takeIf { found ->
+            WindowFilter.keep(found) && found.visible &&
+                (found.windowType == AccessibilityWindowInfo.TYPE_APPLICATION || found.windowId == fixture.windowId)
+        } ?: return PerceptionResult(false, "", errorCode = "refStale")
         val masked = PasswordMask.maskNode(node, secrets, otpContext = true)
-        val value = if (tool == "getText") masked.text.ifBlank { masked.contentDescription } else {
+        // A row merged with its switch or radio shows that control's state, so its state is read from there.
+        val control = Projector.controlOf(node)
+        val value = if (tool == "getText") projector.readableText(node) else {
             when (EnvelopeCodec.field(raw, "attribute")) {
                 "text", "value" -> masked.text
                 "contentDescription", "aria-label" -> masked.contentDescription
                 "hint" -> masked.hint
                 "id", "resourceId" -> secrets.redactVault(node.resourceId)
                 "class", "className" -> secrets.redactVault(node.className)
-                "checked" -> node.checked.toString()
-                "disabled" -> (!node.enabled).toString()
-                "enabled" -> node.enabled.toString()
-                "selected" -> node.selected.toString()
+                "checked" -> control.checked.toString()
+                "disabled" -> (!node.enabled || !control.enabled).toString()
+                "enabled" -> (node.enabled && control.enabled).toString()
+                "selected" -> (node.selected || control.selected).toString()
                 "clickable" -> node.clickable.toString()
                 else -> return PerceptionResult(false, "", errorCode = "attribute_unavailable")
             }
@@ -112,14 +113,16 @@ class Perception(
         if (!decision.success) {
             return PerceptionResult(success = false, errorCode = decision.code, text = "")
         }
-        if (secure || passwordVisible || NoGoList.refuses(packageName)) {
+        if (secure || passwordVisible || AppAccess.answer(packageName) != null) {
             return PerceptionResult(success = false, errorCode = "capture_refused", text = "")
         }
+        windowsRefusal()?.let { return PerceptionResult(success = false, errorCode = it, text = "") }
         val explicit = raw.contains("mcp:capture-screenshot") || raw.contains("capture_screenshot")
         if (!ScreenshotPolicy.shouldCapture(interactive = 0, expectedAbsent = false, unchanged = false, explicit = explicit)) {
             return PerceptionResult(success = false, errorCode = "capture_refused", text = "")
         }
-        val image = captureSink?.invoke()
+        val overlays = EnvelopeCodec.flag(raw, "include_fsb_overlays")
+        val image = captureSink?.invoke(overlays)
         if (captureSink != null && image == null) {
             return PerceptionResult(success = false, errorCode = "capture_refused", text = "")
         }
@@ -127,7 +130,7 @@ class Perception(
         if (intervalError) {
             intervalError = false
             captures += 1
-            captureSink?.invoke()
+            captureSink?.invoke(overlays)
         }
         return PerceptionResult(
             success = true,
@@ -147,4 +150,6 @@ data class PerceptionResult(
     val mimeType: String? = null,
     val elementCount: Int = 0,
     val cap: Int = 0,
+    /** Named on a task's close only (complete_task, partial_task, fail_task). */
+    val tool: String? = null,
 )

@@ -3,23 +3,38 @@ package com.fullselfbrowsing.phone
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.media.session.MediaSession
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
+import com.fullselfbrowsing.phone.act.ResultWords
+import com.fullselfbrowsing.phone.act.StaleRef
 import com.fullselfbrowsing.phone.act.ActionEnvironment
 import com.fullselfbrowsing.phone.act.ActionExecutor
 import com.fullselfbrowsing.phone.act.ActionResult
 import com.fullselfbrowsing.phone.act.AppCatalog
+import com.fullselfbrowsing.phone.act.Launchable
+import com.fullselfbrowsing.phone.act.UrlHandlers
+import com.fullselfbrowsing.phone.act.RecentApps
 import com.fullselfbrowsing.phone.act.GestureSink
 import com.fullselfbrowsing.phone.act.Perception
 import com.fullselfbrowsing.phone.act.PerceptionResult
 import com.fullselfbrowsing.phone.act.PlatformGestureSink
 import com.fullselfbrowsing.phone.act.RealSettle
 import com.fullselfbrowsing.phone.act.ScreenshotGrab
+import com.fullselfbrowsing.phone.act.HeldStart
 import com.fullselfbrowsing.phone.bridge.BridgeClient
 import com.fullselfbrowsing.phone.bridge.EnvelopeCodec
 import com.fullselfbrowsing.phone.bridge.HandleResult
@@ -31,45 +46,72 @@ import com.fullselfbrowsing.phone.capability.ReplyGrant
 import com.fullselfbrowsing.phone.indicator.AgentNotifier
 import com.fullselfbrowsing.phone.indicator.KillSwitch
 import com.fullselfbrowsing.phone.indicator.OverlayBadge
+import com.fullselfbrowsing.phone.indicator.RequestNotifier
+import com.fullselfbrowsing.phone.indicator.VisualSession
 import com.fullselfbrowsing.phone.indicator.VolumeChord
+import com.fullselfbrowsing.phone.indicator.Attached
+import com.fullselfbrowsing.phone.project.Bounds
+import com.fullselfbrowsing.phone.project.CaptureMask
 import com.fullselfbrowsing.phone.project.Fixture
 import com.fullselfbrowsing.phone.project.LiveTree
 import com.fullselfbrowsing.phone.project.Projector
+import com.fullselfbrowsing.phone.project.ShownWindow
+import com.fullselfbrowsing.phone.project.ShownWindows
 import com.fullselfbrowsing.phone.project.UiNode
 import com.fullselfbrowsing.phone.project.WindowMapper
 import com.fullselfbrowsing.phone.record.PackageGuides
 import com.fullselfbrowsing.phone.record.PackageMemory
+import com.fullselfbrowsing.phone.record.Box
+import com.fullselfbrowsing.phone.record.DisplayInfo
+import com.fullselfbrowsing.phone.record.RecordingStore
+import com.fullselfbrowsing.phone.record.RecordingTimeline
 import com.fullselfbrowsing.phone.record.RecordingTools
-import com.fullselfbrowsing.phone.record.ReplayStep
+import com.fullselfbrowsing.phone.record.RunFollower
+import com.fullselfbrowsing.phone.record.SessionGrace
+import com.fullselfbrowsing.phone.record.SessionJournal
+import com.fullselfbrowsing.phone.record.SessionRecording
 import com.fullselfbrowsing.phone.record.SessionRecorder
+import com.fullselfbrowsing.phone.record.StillWorker
+import com.fullselfbrowsing.phone.record.UsageMeter
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionProbe
+import com.fullselfbrowsing.phone.safety.AppAccess
 import com.fullselfbrowsing.phone.safety.AdvancedProtectionQueryFailed
+import com.fullselfbrowsing.phone.safety.AuditLog
 import com.fullselfbrowsing.phone.safety.ConfirmationGate
 import com.fullselfbrowsing.phone.safety.DataMark
 import com.fullselfbrowsing.phone.safety.Effect
 import com.fullselfbrowsing.phone.safety.EffectClassifier
 import com.fullselfbrowsing.phone.safety.InjectionHook
 import com.fullselfbrowsing.phone.safety.HookResult
-import com.fullselfbrowsing.phone.safety.NoGoList
-import com.fullselfbrowsing.phone.safety.PasswordMask
 import com.fullselfbrowsing.phone.safety.PauseLatch
-import com.fullselfbrowsing.phone.safety.PhoneAction
 import com.fullselfbrowsing.phone.safety.SafetySupervisor
 import com.fullselfbrowsing.phone.safety.TypedSecrets
 import com.fullselfbrowsing.phone.shell.ConfirmationActivity
 import com.fullselfbrowsing.phone.shell.ConsentActivity
 import com.fullselfbrowsing.phone.shell.PairScanActivity
 import com.fullselfbrowsing.phone.shell.ReplyGrantActivity
-import com.fullselfbrowsing.phone.shell.VaultActivity
+import com.fullselfbrowsing.phone.shell.VaultSurface
 import com.fullselfbrowsing.phone.trigger.LiveTriggers
 import com.fullselfbrowsing.phone.vault.VaultController
 import com.fullselfbrowsing.phone.vault.VaultForeground
+import com.fullselfbrowsing.phone.shell.HandsetState
+import com.fullselfbrowsing.phone.shell.PhoneAppearance
+import com.fullselfbrowsing.phone.shell.PhoneSettings
+import com.fullselfbrowsing.phone.shell.ConsentCopy
+import com.fullselfbrowsing.phone.shell.RulesCopy
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 
 class PhoneAccessibilityService : AccessibilityService() {
     val badge = OverlayBadge()
-    val pauseLatch = PauseLatch()
+    val pauseLatch = PauseLatch {
+        HandsetState.paused.value = it
+        badge.setPaused(it)
+        refreshNotification()
+    }
     val supervisor = SafetySupervisor(gate = ConfirmationGate.process, latch = pauseLatch)
     val refs = com.fullselfbrowsing.phone.project.RefTable()
     val secrets = TypedSecrets()
@@ -77,22 +119,77 @@ class PhoneAccessibilityService : AccessibilityService() {
     val gestureSink: GestureSink = platformSink
     private val liveTree = LiveTree(this, refs)
     private val projector = Projector(refs, secrets)
-    private val recorder by lazy { SessionRecorder(secrets, File(filesDir, "phone-sessions.json")) }
-    private val recording by lazy {
-        RecordingTools(
-            journal = checkNotNull(recorder.journal),
-            gate = supervisor.gate,
-            bridge = { bridge },
-            foreground = { foregroundInfo().packageName },
-            blocked = ::recordingBlocked,
-            paused = { pauseLatch.paused },
-            showGate = ::showGate,
-            perform = ::performReplayStep,
+    private val recorder by lazy { SessionRecorder(secrets, File(filesDir, SessionJournal.FILE)) }
+    /** Its storage limit and retention are the owner's Settings choices, read again at every sweep. */
+    private val recordings by lazy {
+        RecordingStore(
+            File(filesDir, RecordingStore.DIRECTORY),
+            maxTotalBytes = { PhoneSettings.read(this).storageBytes },
+            maxAgeMs = { PhoneSettings.read(this).retentionMs },
         )
     }
-    private val memory by lazy { PackageMemory(File(filesDir, "package-memory.tsv")) }
+    private val recording by lazy {
+        RecordingTools(checkNotNull(recorder.journal), supervisor.gate, ::recordingBlocked) { recordings.stats(it).wire() }
+    }
+    private val stillThread = HandlerThread("fsb-session-stills")
+    /** Keeps a still of the screen at each agent action, for look-only playback on this phone. */
+    private val stills: SessionRecording by lazy {
+        stillThread.start()
+        val handler = Handler(stillThread.looper)
+        SessionRecording(
+            store = recordings,
+            capture = { taken ->
+                ScreenshotGrab.still(this, { request -> mainExecutor.execute { badge.quietly(request) } }, taken, ::captureMask)
+            },
+            refusal = ::stillRefusal,
+            display = { resources.displayMetrics.let { DisplayInfo(it.widthPixels, it.heightPixels, it.density) } },
+            worker = object : StillWorker {
+                override fun post(delayMs: Long, task: () -> Unit): () -> Unit {
+                    val posted = Runnable(task)
+                    handler.postDelayed(posted, delayMs)
+                    return { handler.removeCallbacks(posted) }
+                }
+            },
+            now = SystemClock::elapsedRealtime,
+        )
+    }
+    private val memory by lazy { PackageMemory(File(filesDir, PackageMemory.FILE)) }
     private val triggers = LiveTriggers(refs, secrets)
+    private val changedPackages = PendingContentChanges()
+    private val observationThread = HandlerThread("fsb-screen-observation")
+    private lateinit var observationHandler: Handler
+
     private val catalog = AppCatalog(emptyList())
+
+    /**
+     * An app installed or updated while the service runs joins the launcher set at once, so the default covers it
+     * before the agent reads it (review CR-02). Runs on the observation thread, not the main one.
+     */
+    private val packageChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            catalog.refresh(packageManager, SystemClock.elapsedRealtime())
+            feedLaunchable()
+        }
+    }
+    private val recentApps = RecentApps()
+    /** Each agent's recording run. A new run from the same agent ends the open session. */
+    private val runs = RunFollower()
+    /**
+     * Ends a session whose socket dropped and did not come back within a minute. It closes under the
+     * request lock, so it never interleaves with an action, and only while the bridge is still down.
+     */
+    private val grace = SessionGrace(
+        schedule = { task, delay -> if (::observationHandler.isInitialized) observationHandler.postDelayed(task, delay) },
+        cancel = { task -> if (::observationHandler.isInitialized) observationHandler.removeCallbacks(task) },
+        expire = {
+            bridge.serializeRequest {
+                if (bridge.dropped) {
+                    closeSession()
+                    recentApps.clear()
+                }
+            }
+        },
+    )
     private val capabilities by lazy {
         CapabilityController(
             this,
@@ -110,38 +207,118 @@ class PhoneAccessibilityService : AccessibilityService() {
             showGate = ::showGate,
         )
     }
-    private var pendingRaw: String? = null
+    /** A held agent action. [arrivedAt] is when its frame reached the phone, on SystemClock.elapsedRealtime. */
+    private data class PendingAction(
+        val raw: String,
+        val generation: Long,
+        val targetPackage: String?,
+        val effect: Effect?,
+        val arrivedAt: Long,
+    )
+    @Volatile private var pendingAction: PendingAction? = null
+    @Volatile private var approvedAction: PendingAction? = null
     @Volatile private var gateVisible = false
     private lateinit var notifier: AgentNotifier
-    private var mediaSession: MediaSession? = null
+    /** The volume chord's MediaSession, which exists only while Volume down x3 is on in Settings. */
+    private val volumeKill = Attached({ VolumeChord { stopAgent() }.attach(this) }, MediaSession::release)
+    /** Held here: SharedPreferences keeps its listeners weakly, and a listener in a local would stop firing. */
+    private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> settingChanged(key) }
 
     val bridge: BridgeClient by lazy {
-        BridgeClient(TokenStore(filesDir), supervisor).also { client ->
+        BridgeClient(TokenStore(filesDir), supervisor, clock = SystemClock::elapsedRealtime).also { client ->
             client.snapshotProvider = { projectSnapshot() }
             client.contextProvider = { raw -> actionContext(raw) }
-            client.actionHandler = { raw -> dispatchAction(raw) }
+            client.actionHandler = ::dispatchAction
             client.perceptionHandler = { raw -> dispatchPerception(raw) }
+            // Asked by the bridge before its screen guard: this answer reads no screen.
+            client.diagnosticsHandler = { raw -> diagnostics(raw) }
             client.phoneToolHandler = { raw ->
-                vault.handle(raw) ?: capabilities.handle(raw) ?: recording.handle(raw) ?: dispatchObservation(raw)
+                vault.handle(raw) ?: capabilities.handle(raw) ?: recording.handle(raw)
+                    ?: dispatchObservation(raw)
             }
             client.privateSurfaceVisible = {
-                deviceUiVisible() || capabilities.busy || recording.busy
+                deviceUiVisible() || capabilities.busy || approvedAction != null
             }
+            // A login fill shows nothing, so it is not worded as the FSB app's screen in front (review IN-06).
+            client.privateSurfaceWords = { privateSurfaceWords() }
             client.screenGuard = { screenRefusal(readWindows()) }
+            client.onPairFailed = {
+                // The sentence is about Wi-Fi. The cable keeps its own status.
+                if (client.sessionPurpose == com.fullselfbrowsing.phone.bridge.PairingPayload.LAN) {
+                    HandsetState.pairFailed.value = true
+                }
+            }
+            client.onReconnectStalled = {
+                if (client.sessionPurpose == com.fullselfbrowsing.phone.bridge.PairingPayload.LAN) {
+                    HandsetState.unreachable.value = true
+                }
+            }
+            // Settings, read at every drop. Off, nothing is retried and the Overview offers Reconnect.
+            client.autoReconnect = { PhoneSettings.read(this).reconnect }
+            client.onReconnectSkipped = {
+                HandsetState.waiting.value = HandsetState.bound.value
+                // Nothing retries, so the pill must not go on saying "Reconnecting to terminal" while the header and
+                // the notification say Disconnected (answer 8, review A-WR-01). Its session ends; the agent's next
+                // call after a Reconnect starts a new one.
+                if (HandsetState.waiting.value) badge.endSession()
+                badge.refresh()
+                refreshNotification()
+            }
+            client.onPaired = {
+                // A new pairing may be another computer: nothing the last one's agents did carries over.
+                recentApps.clear()
+                runs.clear()
+                HandsetState.paired(this, ConsentCopy.agentLabel)
+                badge.refresh()
+                refreshNotification()
+            }
+            client.onAuthSocketOpened = {
+                // Back within the grace period: the session goes on. A new run id still ends it.
+                grace.back()
+                HandsetState.reconnecting.value = false
+                HandsetState.unreachable.value = false
+                HandsetState.waiting.value = false
+                badge.refresh()
+                refreshNotification()
+            }
             client.onDisconnected = {
+                HandsetState.reconnecting.value = HandsetState.bound.value
+                badge.refresh()
+                refreshNotification()
+                approvedAction = null
+                supervisor.gate.clearApproval()
+                // The socket closed the prompt, not the owner: its audit row says cancelled (review IN-04).
+                if (supervisor.gate.promptId != null) supervisor.gate.cancel()
                 vault.disconnect()
                 capabilities.disconnect()
-                recording.cancel()
-                recorder.close("partial_task")
+                // A dropped socket usually comes back, and the session goes on when it does. A stop or an
+                // unpair ends it now. A failed reconnect reports the drop again without restarting the minute.
+                if (client.isShutDown || !::observationHandler.isInitialized) closeSession() else grace.dropped()
+                changedPackages.clear()
                 triggers.clear()
             }
             client.onConfirmation = { raw ->
-                if (pendingRaw == null) pendingRaw = raw
+                if (pendingAction == null) {
+                    pendingAction = PendingAction(
+                        raw, client.connectionGeneration, supervisor.gate.pendingPackage, supervisor.gate.pendingEffect,
+                        client.requestArrivedAt,
+                    )
+                }
                 showGate()
             }
+            client.onActivity = { form -> badge.noteActivity(form) }
+            // The usage meter: counts characters and screenshot sizes only, never what a request or result says.
+            client.onInbound = { id, type, chars, label -> UsageMeter.current?.inbound(id, type, chars, label) }
+            client.onResultSent = { id, result, json ->
+                UsageMeter.current?.resultSent(id, result.success, json, result.payload["image"] as? String)
+            }
             client.onRefusal = { code ->
-                if (code == "locked" || code == "pairing_lost" || code == "no_go" || code == "advanced_protection") {
-                    stopAgent()
+                if (code == "locked" || code == "pairing_lost" || code == "advanced_protection") {
+                    stopAgent(when (code) {
+                        "locked" -> "The phone was locked."
+                        "advanced_protection" -> "Advanced Protection is enabled."
+                        else -> "The pairing connection was lost."
+                    })
                 }
             }
         }
@@ -161,16 +338,27 @@ class PhoneAccessibilityService : AccessibilityService() {
             focusedNode = { liveTree.focusedMask() },
             packageLookup = { ref -> liveTree.packageOf(ref) },
             environment = {
-                val info = foregroundInfo()
+                // A window in front with no tree yet is waited for briefly. One still unreadable is no app at all,
+                // never FSB's own, whose package passes every access check (quick task 261216-pn4, re-review CR-01).
+                val info = settledForeground()
                 ActionEnvironment(
                     locked = locked(),
                     pairingLost = bridge.dropped,
-                    packageName = info.packageName,
+                    packageName = info.packageName.takeUnless { info.rootless },
+                    unreadable = info.rootless,
                 )
             },
             windowPackage = ::packageForWindow,
             secrets = secrets,
             clock = RealSettle(),
+            targetLookup = { ref -> liveTree.highlight(ref)?.let { (bounds, editable) -> OverlayBadge.Target(bounds, editable) } },
+            urlHandlers = { UrlHandlers.of(packageManager, it) },
+            windowPackageAt = { x, y -> ShownWindows.at(shownWindows(), x, y)?.pkg },
+            unreadableAt = { x, y, wait ->
+                ShownWindows.unreadableAt(if (wait) settledWindows(x, y) else shownWindows(), x, y)
+            },
+            treeNow = { snapshotText(settle = false) },
+            installed = { pkg -> runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess },
         )
     }
 
@@ -189,6 +377,26 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         active = this
+        AuditLog.install(filesDir).warm()
+        HandsetState.restore(this)
+        HandsetState.paused.value = false
+        HandsetState.waiting.value = false
+        if (!observationThread.isAlive) observationThread.start()
+        observationHandler = Handler(observationThread.looper)
+        // The access prefs load off the main thread. feedLaunchable below takes the same store, waiting only if the
+        // load is still running, so it is in place before any event or agent call is handled (review IN-02).
+        observationHandler.post { AppAccess.install(this) }
+        observationHandler.post { UsageMeter.install(this) }
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, packageChanges, filter, null, observationHandler, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             val info = serviceInfo
             if (info != null) {
@@ -200,37 +408,94 @@ class PhoneAccessibilityService : AccessibilityService() {
         platformSink.surfaceProtected = {
             supervisor.selfDisabled || deviceUiVisible()
         }
+        platformSink.pointRefused = { x, y ->
+            ShownWindows.touchRefused(settledWindows(x, y), x, y, AppAccess::answer, platformSink.approvedScreen)
+        }
+        // The check just before the send reads once and never waits: a window not readable there is refused.
+        platformSink.pointRefusedNow = { x, y ->
+            ShownWindows.touchRefused(shownWindows(), x, y, AppAccess::answer, platformSink.approvedScreen)
+        }
         perception.screenGuard = { fixture -> screenRefusal(fixture.nodes) }
+        platformSink.feedback = { bounds, x, y, tapped ->
+            // The highlight follows the action (setActing); a tap adds the phone's ripple.
+            if (tapped) badge.ripple(x, y)
+            stills.mark(bounds?.let { Box(it.left, it.top, it.right, it.bottom) }, x, y, tapped)
+        }
+        platformSink.inputStart = { bounds -> badge.beginInput(bounds) }
+        platformSink.inputDone = { badge.endInput() }
+        recorder.onClosed = { saved, status ->
+            stills.finish(status, keep = saved != null) { recorder.journal?.ids().orEmpty() }
+        }
+        stills.sweep { recorder.journal?.ids().orEmpty() }
         platformSink.boundsOf = { ref -> liveTree.bounds(ref) }
-        perception.captureSink = {
+        platformSink.scrollTargetOf = { ref, forward -> liveTree.scrollTarget(ref, forward) }
+        platformSink.scrollWith = { target, action ->
+            !platformSink.surfaceProtected() && liveTree.scrollWith(target, action)
+        }
+        perception.captureSink = { overlays ->
             if (deviceUiVisible() || vault.containsFilledSecrets) null else {
-                ScreenshotGrab.grab(this).takeUnless {
+                // The extension hides its overlays unless include_fsb_overlays is set, so the phone does too.
+                val quiet: ((resume: () -> Unit) -> Unit) -> Unit = { request -> mainExecutor.execute { badge.quietly(request) } }
+                ScreenshotGrab.grab(this, if (overlays) null else quiet, ::captureMask, PhoneSettings.read(this).screenshotPx).takeUnless {
                     deviceUiVisible() || vault.containsFilledSecrets || screenRefusal(readWindows()) != null
                 }
             }
         }
         perception.sheetVisible = { gateVisible || deviceUiVisible() }
+        perception.windowsRefusal = { (captureMask() as? CaptureMask.Refuse)?.code }
         perception.beforeCapture = {
             val info = foregroundInfo()
             perception.packageName = info.packageName
             perception.passwordVisible = vault.containsFilledSecrets || liveTree.hasSecret()
         }
+        // The process-wide gate reads the owner's approval timeout at each prompt, through the application context so
+        // it never keeps a destroyed service.
+        val app = applicationContext
+        supervisor.gate.timeoutMs = { PhoneSettings.read(app).approvalMs }
         supervisor.gate.onResolved = resolved@{ approved ->
             gateVisible = false
             ConfirmationActivity.finishIfShowing()
             if (vault.resolvePayment(approved)) return@resolved
             if (capabilities.resolveApproval(approved)) return@resolved
-            if (recording.resolve(approved)) return@resolved
-            val raw = pendingRaw
-            pendingRaw = null
-            val id = raw?.let { EnvelopeCodec.field(it, "id") }
-            if (id != null) {
-                val result = if (approved && raw != null) {
-                    dispatchAction(raw)
-                } else {
-                    HandleResult(success = false, errorCode = "confirmation_pending")
+            val pending = pendingAction ?: return@resolved
+            pendingAction = null
+            val id = EnvelopeCodec.field(pending.raw, "id") ?: return@resolved
+            if (!approved) {
+                // Declined, or not answered before the sheet closed: the held call is over, not still waiting.
+                // The row says which: declined, timeout or cancelled (review IN-04).
+                bridge.sendResult(id, HandleResult(false, "confirmation_denied"), pending.generation)
+                auditHeld(pending, supervisor.gate.closedAs, "confirmation_denied")
+                return@resolved
+            }
+            approvedAction = pending
+            observationHandler.post {
+                bridge.serializeRequest {
+                    if (approvedAction !== pending) return@serializeRequest
+                    try {
+                        // The server stops waiting for the frame 30 s after it was sent. An action that could no
+                        // longer answer inside that wait, counting the foreground wait, its own longest run and the
+                        // settle wait, does not start: the agent was or is about to be told it timed out, and a retry
+                        // would run it twice (review A-WR-02).
+                        val late = HeldStart.late(pending.arrivedAt, SystemClock.elapsedRealtime(), pending.raw)
+                        val deadline = SystemClock.elapsedRealtime() + HeldStart.FOREGROUND_WAIT_MS
+                        while (!late && approvedAction === pending && foregroundInfo().packageName == packageName &&
+                            SystemClock.elapsedRealtime() < deadline) Thread.sleep(30)
+                        val ready = !late && approvedAction === pending && !locked() && !bridge.dropped &&
+                            bridge.connectionGeneration == pending.generation && foregroundInfo().packageName == pending.targetPackage
+                        val result = when {
+                            late -> HandleResult(false, "approval_expired")
+                            ready -> dispatchAction(pending.raw, pending.generation)
+                            else -> HandleResult(false, "confirmation_target_changed")
+                        }
+                        bridge.sendResult(id, result, pending.generation)
+                        auditHeld(pending, ConfirmationGate.APPROVED, result.errorCode ?: "ok")
+                    } finally {
+                        bridge.withSession(pending.generation) {
+                            supervisor.gate.clearApproval()
+                            approvedAction = null
+                        }
+                    }
                 }
-                bridge.sendResult(id, result)
             }
         }
         notifier = AgentNotifier(this, badge)
@@ -243,44 +508,63 @@ class PhoneAccessibilityService : AccessibilityService() {
                     "The agent could not verify that the screen instructions were safe."
                 }
                 if (active === this) {
-                    runCatching { notifier.showStopped(explanation) }
                     runCatching { Toast.makeText(this, "Agent stopped. $explanation", Toast.LENGTH_LONG).show() }
-                    stopAgent()
+                    stopAgent(explanation)
                 }
             }
         }
-        catalog.refresh(packageManager)
+        catalog.refresh(packageManager, SystemClock.elapsedRealtime())
+        feedLaunchable()
         try {
             if (AdvancedProtectionProbe.enabled(this) == true) {
-                stopAgent()
+                stopAgent("Advanced Protection is enabled.")
                 return
             }
         } catch (failed: AdvancedProtectionQueryFailed) {
-            stopAgent()
+            stopAgent("Advanced Protection status could not be verified.")
             return
         }
-        val chord = VolumeChord { stopAgent() }
-        mediaSession = chord.attach(this)
+        volumeKill.apply(PhoneSettings.read(this).volumeKill)
+        PhoneSettings.prefs(this).registerOnSharedPreferenceChangeListener(settingsListener)
         val client = bridge
+        // A saved binding this build does not dial, such as one an earlier build made with
+        // the relay, is deleted before anything reads it.
+        TokenStore(filesDir).forgetDisallowed()
         val pending = PendingPair.take(filesDir)
         if (pending != null) {
-            beginPair(pending.token, pending.dial, pending.purpose)
+            beginPair(pending.token, pending.dial, pending.purpose, pending.fingerprint)
         } else if (client.reconnectAuth().ok) {
             val store = TokenStore(filesDir)
             val id = store.readDeviceId()
             val secret = store.readSecret()
             if (id != null && secret != null) {
                 client.sessionPurpose = store.readPurpose() ?: com.fullselfbrowsing.phone.bridge.PairingPayload.PURPOSE
-                client.openAuth(id, secret)
+                HandsetState.reconnecting.value = true
+                HandsetState.bound.value = true
+                badge.refresh()
+                refreshNotification()
+                // A Wi-Fi binding with no fingerprint cannot be dialled. Only a fresh code repairs it.
+                if (client.openAuth(id, secret) == null) HandsetState.unreachable.value = true
             }
         }
     }
 
-    fun beginPair(token: String, dial: String = com.fullselfbrowsing.phone.bridge.PairingPayload.LOOPBACK, purpose: String = com.fullselfbrowsing.phone.bridge.PairingPayload.PURPOSE) {
+    /** Each recorded session with whether it can be watched on this phone. */
+    internal fun sessionRows() = recorder.journal?.summaries().orEmpty().map { it to recordings.stats(it.id) }
+
+    fun beginPair(
+        token: String,
+        dial: String = com.fullselfbrowsing.phone.bridge.PairingPayload.LOOPBACK,
+        purpose: String = com.fullselfbrowsing.phone.bridge.PairingPayload.PURPOSE,
+        fingerprint: String = "",
+    ) {
         if (!com.fullselfbrowsing.phone.bridge.PairingPayload.dialAllowed(purpose, dial)) return
         if (!com.fullselfbrowsing.phone.bridge.PairingPayload.consume(token)) return
+        HandsetState.pairFailed.value = false
         bridge.pendingDial = dial
         bridge.sessionPurpose = purpose
+        // The Wi-Fi socket trusts only the certificate this fingerprint names.
+        bridge.pendingFingerprint = fingerprint.takeIf { it.isNotEmpty() }
         bridge.openPair(token)
     }
 
@@ -292,52 +576,149 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == KillSwitch.ACTION) stopAgent()
+        if (intent?.action == KillSwitch.REPOST) {
+            repostNotification()
+            // The swipe started this instance only to post the notification again, so the started state ends with
+            // it, as for Grant and Deny (review WR-03). A bound instance stays bound; an unbound one goes away.
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (intent != null && (intent.action == AppAccess.ACTION_GRANT || intent.action == AppAccess.ACTION_DENY)) {
+            answerRequest(intent)
+            // Started only for the answer, so the started state ends with it. An instance with no accessibility
+            // binding goes away. The bound one stays bound, and turning FSB off in Accessibility still destroys it
+            // (review WR-03).
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         return START_STICKY
+    }
+
+    /**
+     * Grant or Deny from a request notification. Only the access store, the audit log and the notification are
+     * touched: never the bridge's frames, the badge or the approval gate. Deny acts at once; a Deny the agent
+     * sends only clears its own request. A Grant grants only with no live agent session or a tripped pause
+     * latch, which only a real touch trips. Otherwise it grants nothing and opens Rules, where the agent cannot
+     * act, so a Grant there is the owner's.
+     */
+    private fun answerRequest(intent: Intent) {
+        val pkg = AppAccess.requestPackage(intent.data?.schemeSpecificPart)
+        val pending = pkg != null && AppAccess.install(this).pending().any { it.pkg == pkg }
+        when (AppAccess.routeRequest(intent.action, pkg, pending, agentSessionLive(), pauseLatch.paused)) {
+            AppAccess.RequestAnswer.Ignore -> Unit
+            AppAccess.RequestAnswer.OpenRules -> openRules()
+            AppAccess.RequestAnswer.Deny -> if (pkg != null) {
+                if (!AppAccess.deny(this, pkg)) noLongerPending()
+                RequestNotifier.cancel(this, pkg)
+            }
+            AppAccess.RequestAnswer.Grant -> if (pkg != null) {
+                if (!AppAccess.grant(this, pkg)) noLongerPending()
+                RequestNotifier.cancel(this, pkg)
+            }
+            AppAccess.RequestAnswer.Stale -> if (pkg != null) {
+                RequestNotifier.cancel(this, pkg)
+                noLongerPending()
+            }
+        }
+    }
+
+    /** A Grant or Deny that met an expired or answered request did nothing, and says so (review WR-08). */
+    private fun noLongerPending() {
+        runCatching { Toast.makeText(applicationContext, RulesCopy.NO_LONGER_PENDING, Toast.LENGTH_SHORT).show() }
+    }
+
+    /** Checks [active] first, so an instance started only for a Grant never builds the bridge. */
+    private fun agentSessionLive(): Boolean =
+        active === this && bridge.connectionGeneration > 0L && !bridge.dropped && !bridge.isShutDown &&
+            !supervisor.selfDisabled
+
+    private fun openRules() {
+        runCatching {
+            startActivity(
+                Intent(this, ConsentActivity::class.java)
+                    .putExtra(AppAccess.EXTRA_OPEN_RULES, true)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    ),
+            )
+        }
+        // The shade would hide the Rules tab behind it.
+        if (Build.VERSION.SDK_INT >= 31 && active === this) {
+            performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val type = event?.eventType ?: return
         if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
             val app = foregroundInfo().packageName
-            val vaultApproval = vault.busy && (app == packageName || (VaultActivity.visible && app == "com.android.systemui"))
+            // The Vault tab's own prompts are the vault's only prompts: its unlock, the switch, the one-time update,
+            // the legacy move, and an operation on a vault not yet updated. A fill opens none. Over the tab, which
+            // already refuses the agent, a touch on systemui does not pause it only while one of them is open.
+            val tabPrompt = VaultSurface.prompting && VaultSurface.visible && app == "com.android.systemui"
+            // The approval sheet stays exempt until its window is gone: gateVisible drops when the owner answers, and
+            // a further tap on Fill card while the sheet leaves must not pause the agent and drop the fill (review WR-01).
             val localApproval = app == packageName &&
-                (gateVisible || ReplyGrantActivity.isShowing() || ConsentActivity.showing || PairScanActivity.showing)
-            if (!vaultApproval && !localApproval) PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
+                (gateVisible || ConfirmationActivity.isShowing() || ReplyGrantActivity.isShowing() ||
+                    ConsentActivity.showing || PairScanActivity.showing)
+            if (!tabPrompt && !localApproval) PhoneEventWiring.onAccessibilityEvent(type, gestureSink, pauseLatch)
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = foregroundInfo().packageName
-            if (NoGoList.refuses(pkg)) {
-                supervisor.selfDisabled = true
-                stopAgent()
-            } else if (canObserveScreen()) {
-                screenRefusal(readWindows())
-            }
+            badge.suppress(pkg == packageName || gateVisible || ConfirmationActivity.isShowing() || locked())
         }
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            if (!canObserveScreen()) return
-            val nodes = readWindows()
-            if (screenRefusal(nodes) != null) return
-            val pkg = event.packageName?.toString() ?: return
-            if (!triggers.hasActive(pkg) || supervisor.selfDisabled || pauseLatch.paused ||
-                supervisor.gate.isPending || gateVisible || vaultSurfaceProtected() ||
-                locked() || bridge.dropped || foregroundInfo().packageName != pkg
-            ) return
-            triggers.onContentChanged(pkg, nodes)
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            // The status pill's own clock ticks every second and is not a change to the screen being driven.
+            if (event.packageName?.toString() != packageName) stills.screenChanged()
+            if (!::observationHandler.isInitialized || !canObserveScreen()) return
+            if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                event.packageName?.toString()?.let { changedPackages.add(it, bridge.connectionGeneration) }
+            }
+            if (!observationHandler.hasCallbacks(observeScreen)) observationHandler.postDelayed(observeScreen, 100)
+        }
+    }
+
+    private val observeScreen = Runnable {
+        val generation = bridge.connectionGeneration
+        val sources = changedPackages.drain(generation)
+        if (!canObserveScreen()) return@Runnable
+        val pkg = foregroundInfo().packageName
+        val nodes = readWindows()
+        if (!canObserveScreen() || generation != bridge.connectionGeneration || screenRefusal(nodes) != null) return@Runnable
+        if (pkg in sources && triggers.hasActive(pkg) && foregroundInfo().packageName == pkg) {
+            bridge.withSession(generation) {
+                if (canObserveScreen() && !pauseLatch.paused && !supervisor.gate.isPending) {
+                    triggers.onContentChanged(pkg, nodes)
+                }
+            }
         }
     }
 
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        if (::observationHandler.isInitialized) runCatching { unregisterReceiver(packageChanges) }
+        if (::observationHandler.isInitialized) observationHandler.removeCallbacksAndMessages(null)
+        observationThread.quitSafely()
+        // Halting first makes the last recording write at once, so it is done before the thread stops.
+        // Before the socket closes: shutting down a live session closes the recording through onDisconnected.
+        if (stillThread.isAlive) stills.halt()
         bridge.shutDown()
         vault.disconnect()
-        recording.cancel()
-        recorder.close("partial_task")
+        // Also when the socket had already dropped: the session and what memory keeps of it are written now.
+        closeSession()
+        if (stillThread.isAlive) stillThread.quitSafely()
         capabilities.disconnect()
-        mediaSession?.release()
-        mediaSession = null
+        volumeKill.apply(false)
+        PhoneSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(settingsListener)
         badge.hide()
-        if (active === this) active = null
+        if (active === this) {
+            active = null
+            HandsetState.bound.value = false
+            // The pending rows stay, and the Rules tab still offers Grant. An instance started only for a Grant or
+            // a Deny leaves the other requests' notifications alone.
+            RequestNotifier.cancelAll(this)
+        }
         super.onDestroy()
     }
 
@@ -345,15 +726,25 @@ class PhoneAccessibilityService : AccessibilityService() {
         val windows = getWindows()
         return try {
             WindowMapper.map(windows ?: emptyList())
+        } catch (_: WindowMapper.CaptureLimit) {
+            supervisor.blockInjection(HookResult.Unsure)
+            emptyList()
         } finally {
             windows?.forEach { window -> window.recycle() }
         }
     }
 
-    private fun projectSnapshot(): HandleResult {
-        val info = foregroundInfo()
-        if (NoGoList.refuses(info.packageName)) {
-            return HandleResult(success = false, errorCode = "no_go")
+    /**
+     * The snapshot of the screen. Only the agent's own call, [note] true, queues an Ask or writes an audit row for an
+     * app in front that is not Auto. The executor's reads around an action pass false (review WR-01). With [settle]
+     * false, a window in front with no tree yet is read as it is: the executor's reads before a gesture, which come
+     * right after its own wait for that window (round 3, IN-02).
+     */
+    private fun projectSnapshot(note: Boolean = true, settle: Boolean = true): HandleResult {
+        val info = if (settle) settledForeground() else foregroundInfo()
+        AppAccess.answer(info.packageName)?.let { code ->
+            if (note) AppAccess.noteRefusal(info.packageName, "get_page_snapshot", code, "read")
+            return HandleResult(false, code)
         }
         val nodes = readWindows()
         screenRefusal(nodes)?.let { return HandleResult(false, it) }
@@ -364,6 +755,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 packageName = info.packageName,
                 appLabel = info.label,
                 activity = info.activity,
+                viewport = viewport(),
                 windowId = info.windowId,
             ),
         )
@@ -380,12 +772,13 @@ class PhoneAccessibilityService : AccessibilityService() {
         )
     }
 
-    private fun snapshotText(): String {
-        return projectSnapshot().payload["snapshot"]?.toString() ?: ""
+    /** The screen as text. With [settle] false, a window in front with no tree yet is not waited for (round 3). */
+    private fun snapshotText(settle: Boolean = true): String {
+        return projectSnapshot(note = false, settle = settle).payload["snapshot"]?.toString() ?: ""
     }
 
     private fun currentFixture(): Fixture {
-        val info = foregroundInfo()
+        val info = settledForeground()
         val nodes = readWindows()
         refs.publish(nodes)
         return Fixture(
@@ -393,82 +786,272 @@ class PhoneAccessibilityService : AccessibilityService() {
             packageName = info.packageName,
             appLabel = info.label,
             activity = info.activity,
+            viewport = viewport(),
             windowId = info.windowId,
         )
     }
 
-    private fun dispatchAction(raw: String): HandleResult {
+    /** The screen in real pixels, the space click_at and scroll_at coordinates use. */
+    private fun viewport(): String {
+        return try {
+            val bounds = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+            "${bounds.width()}x${bounds.height()}"
+        } catch (_: RuntimeException) {
+            ""
+        }
+    }
+
+    /**
+     * The app in front, waiting briefly when its window has no tree yet. Right after a launch, Back or
+     * Recents, the window in front can exist before its content does, and a read then would see only the
+     * system bars.
+     */
+    private fun settledForeground(): Foreground {
+        var info = foregroundInfo()
+        var tries = 0
+        while (info.rootless && tries < ROOTLESS_RETRIES && Looper.myLooper() != Looper.getMainLooper()) {
+            SystemClock.sleep(ROOTLESS_WAIT_MS)
+            info = foregroundInfo()
+            tries += 1
+        }
+        return info
+    }
+
+    private fun dispatchAction(raw: String, generation: Long): HandleResult {
+        if (runs.follow(EnvelopeCodec.field(raw, "agentId"), EnvelopeCodec.field(raw, "recordingRunId"))) closeSession()
         val tool = EnvelopeCodec.field(raw, "tool")
         if (tool == "getText" || tool == "getAttribute") return perception.handle(raw).toHandle()
         val ref = EnvelopeCodec.field(raw, "ref")
         val pkg = liveTree.packageOf(ref) ?: foregroundInfo().packageName
         val label = liveTree.mask(ref)?.let { listOf(it.text, it.hint, it.contentDescription).joinToString(" ") }
-        var resource: String? = null
-        if (tool == "click" && ref != null) {
-            liveTree.perform(ref) { node ->
-                resource = node.viewIdResourceName?.takeIf { secrets.redactVault(it) == it }
-                true
+        val journal = recorder.journal?.takeIf { PhoneAppearance.read(this).recording }
+        val session = journal?.session()
+        // An approved action runs under this app's approval card. Its picture was taken when it was first asked for.
+        if (session != null) stills.beforeAction(session, picture = approvedAction == null)
+        val result = executor.execute(raw, onDispatched = { dispatched ->
+            if (dispatched.success && !supervisor.selfDisabled) {
+                val launchPackage = EnvelopeCodec.field(raw, "url")?.takeIf { it.startsWith("app://") }
+                    ?.removePrefix("app://")?.substringBefore('/')
+                // Opening or switching to an app is something done in that app, not in the one left behind.
+                val switched = if (dispatched.tool == "switch_tab") {
+                    EnvelopeCodec.field(raw, "tabId")?.toIntOrNull()?.let(::packageForWindow)
+                } else null
+                memory.observed(launchPackage ?: switched ?: pkg, dispatched.tool)
+                if (journal != null && session != null) {
+                    journal.record(pkg, dispatched.tool, EffectClassifier.classify(label, dispatched.tool), launchPackage)
+                        ?.let { stills.afterAction(session, dispatched.tool, it.summary, it.packageName) }
+                }
+            }
+        }) { operation ->
+            bridge.withSession(generation) {
+                val outcome = operation()
+                if (outcome.errorCode == "confirmation_pending" && supervisor.gate.isPending && pendingAction == null) {
+                    // An approved action that asks again keeps its own frame's arrival.
+                    pendingAction = PendingAction(
+                        raw, generation, supervisor.gate.pendingPackage, supervisor.gate.pendingEffect,
+                        approvedAction?.arrivedAt ?: bridge.requestArrivedAt,
+                    )
+                }
+                outcome
             }
         }
-        val result = executor.execute(raw)
         if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
-        if (result.success) {
-            memory.observed(pkg, result.tool)
-            val launchPackage = EnvelopeCodec.field(raw, "url")?.takeIf { it.startsWith("app://") }
-                ?.removePrefix("app://")?.substringBefore('/')
-            recorder.journal?.record(pkg, result.tool, resource, EffectClassifier.classify(label, result.tool), launchPackage)
-        }
+        noteRecent(result.success)
         return result.toHandle()
     }
 
-    private fun recordingBlocked(): Boolean =
-        supervisor.selfDisabled || locked() || bridge.dropped || deviceUiVisible() ||
-            NoGoList.refuses(foregroundInfo().packageName)
+    /**
+     * The audit row of a held agent action the owner answered. Capability and vault calls write their own. Only the
+     * package, the tool, the effect kind, the answer and the outcome: never a ref, a label or typed text. An access
+     * refusal was written where it was noted, so it is not written twice (review IN-04).
+     */
+    private fun auditHeld(pending: PendingAction, consent: String, outcome: String) {
+        if (outcome in AppAccess.ACCESS_CODES) return
+        AuditLog.current?.record(
+            pending.targetPackage.orEmpty(),
+            EnvelopeCodec.field(pending.raw, "tool") ?: "other",
+            pending.effect?.name?.lowercase() ?: "unsure",
+            consent = consent,
+            outcome = outcome,
+        )
+    }
 
-    private fun performReplayStep(step: ReplayStep, allowed: () -> Boolean): Boolean {
-        if (NoGoList.refuses(step.packageName)) return false
-        repeat(30) {
-            if (!allowed()) return false
-            val foreground = foregroundInfo()
-            val inApp = foreground.packageName == step.packageName
-            val canLaunch = step.kind == "launch" && foreground.packageName != packageName
-            if (inApp || canLaunch) {
-                if (screenRefusal(readWindows()) != null || !allowed()) return false
-                return when (step.kind) {
-                    "tap" -> {
-                        val resource = step.resourceId ?: return false
-                        liveTree.replayClick(step.packageName, foreground.windowId, resource) { node ->
-                            val label = listOf(node.text, node.hint, node.contentDescription, resource.replace('_', ' '))
-                                .joinToString(" ")
-                            !PasswordMask.matchesOtp(node) && EffectClassifier.classify(label, "click") == Effect.Ordinary &&
-                                supervisor.decide(PhoneAction(
-                                    "click", packageName = step.packageName, node = node, nodeLabel = label,
-                                    params = mapOf("locked" to locked(), "pairingLost" to bridge.dropped),
-                                )).success && allowed()
-                        }
-                    }
-                    "launch" -> executeReplayAction("navigate", "app://${step.packageName}")
-                    "back" -> executeReplayAction("go_back", null)
-                    else -> false
-                }
-            }
-            Thread.sleep(50)
+    /** The app in front after the agent's action goes on the recent list, for a later open_tab. */
+    private fun noteRecent(succeeded: Boolean) {
+        if (!succeeded) return
+        catalog.refreshIfOlder(packageManager, SystemClock.elapsedRealtime())
+        feedLaunchable()
+        val pkg = foregroundInfo().packageName
+        val launchable = catalog.list().map { it.packageName }
+        if (RecentApps.worthNoting(succeeded, pkg, packageName, launchable, AppAccess::hidden)) recentApps.note(pkg)
+    }
+
+    @Volatile private var fedCatalog: List<Launchable>? = null
+
+    /**
+     * Gives the access store the launcher apps its default covers, without the home app and the keyboards. The
+     * catalog keeps one list until it reads again, so the home and keyboard lookups run once per refresh.
+     */
+    private fun feedLaunchable() {
+        val list = catalog.list()
+        if (list === fedCatalog) return
+        AppAccess.install(this).setLaunchable(AppAccess.launchableFrom(this, list.map { it.packageName }))
+        fedCatalog = list
+    }
+
+    /**
+     * Ends the agent's session as partial: its journal row, its recording and what memory keeps of it. Safe to
+     * call again: with nothing open, nothing is written.
+     */
+    private fun closeSession() {
+        grace.back()
+        recorder.close("partial_task")
+        memory.finish(null, "partial")
+    }
+
+    internal fun recordManualStep(pkg: String, tool: String) {
+        val journal = recorder.journal?.takeIf { PhoneAppearance.read(this).recording } ?: return
+        val session = journal.session()
+        journal.record(pkg, tool, Effect.Unsure, null)?.let { stills.afterAction(session, tool, it.summary, it.packageName) }
+    }
+
+    /**
+     * Why the screen must not be kept as a still right now, or null when it may be. These are the
+     * conditions under which the agent's own screenshot is refused. This only answers: it never stops
+     * the agent, so a recording cannot trip the injection guard by itself.
+     */
+    private fun stillRefusal(): String? {
+        if (locked()) return RecordingTimeline.LOCKED
+        if (pauseLatch.paused) return RecordingTimeline.PAUSED
+        val pkg = foregroundInfo().packageName
+        return when {
+            AppAccess.answer(pkg) != null || captureMask() is CaptureMask.Refuse -> RecordingTimeline.BLOCKED_APP
+            pkg == packageName || gateVisible || deviceUiVisible() || capabilities.busy || approvedAction != null ||
+                ConfirmationActivity.isShowing() -> RecordingTimeline.FSB
+            vault.containsFilledSecrets || liveTree.hasSecret() -> RecordingTimeline.SECRET
+            else -> null
         }
-        return false
     }
 
-    private fun executeReplayAction(tool: String, url: String?): Boolean {
-        val params = JSONObject().apply { url?.let { put("url", it) } }
-        val payload = JSONObject().put("tool", tool).put("params", params)
-        return executor.execute(EnvelopeCodec.encode("replay-step", "mcp:execute-action", payload.toString())).success
+    /** Removes a session's row and its recording from this phone. */
+    internal fun deleteSession(id: String) {
+        recorder.journal?.delete(id)
+        recordings.delete(id)
     }
+
+    /**
+     * A Settings choice changed, on the main thread. Volume down x3 attaches or releases the chord's MediaSession, a
+     * retention or storage change sweeps the recordings at once. Reconnect automatically turned back on while the
+     * binding waits dials it, and turned off cancels a retry already queued. It never touches the pairing, the vault,
+     * the recordings' rows or app memory.
+     */
+    private fun settingChanged(key: String?) {
+        when (key) {
+            PhoneSettings.VOLUME_KILL ->
+                if (active === this && !supervisor.selfDisabled) volumeKill.apply(PhoneSettings.read(this).volumeKill)
+            PhoneSettings.RETENTION_DAYS, PhoneSettings.STORAGE_MB -> stills.sweep { recorder.journal?.ids().orEmpty() }
+            PhoneSettings.RECONNECT ->
+                if (PhoneSettings.read(this).reconnect) {
+                    if (HandsetState.waiting.value) reconnectNow()
+                } else if (::observationHandler.isInitialized) {
+                    // Turned off: a retry already queued does not dial, and the binding waits for Reconnect at once
+                    // (review A-IN-05). Off the main thread, as the bridge's lock may be held by a frame.
+                    observationHandler.post { bridge.cancelRetry() }
+                }
+        }
+    }
+
+    /**
+     * Unpair this phone, from Settings. Called on the main thread, it ends a gesture in flight there and does the rest
+     * on the observation thread: the secret and a pending pair are files, and closing the session writes the journal
+     * and app memory (reviews A-IN-09 and B-IN-11). Only the stored secret and a pending pair are deleted. The socket
+     * closes through the bridge's unbind, which keeps the bridge for the next pairing. The open session's journal row
+     * is written as partial under the request lock, as the grace expiry does, so the close never interleaves with an
+     * action (review A-IN-02). FSB stays on in Accessibility, and the agent is not stopped. It never deletes the vault,
+     * the recordings, app memory or usage. The shell lands on the pairing page once the secret is gone.
+     */
+    internal fun unpair() {
+        // At once, on the caller's thread: an action waiting on its gesture lets go of the bridge and the request lock.
+        gestureSink.cancelInFlight()
+        val work = Runnable {
+            // Before the secret goes: unbind moves the bridge to a new generation under its lock, so a device:paired
+            // already on its way writes no new secret after the revoke, and a queued retry dials nothing (review
+            // A-IN-01).
+            bridge.unbind()
+            // A secret that cannot be stripped from its file goes with the file: no binding outlives an Unpair.
+            if (runCatching { KillSwitch.revoke(filesDir) }.isFailure) File(filesDir, KillSwitch.SESSION_FILE).delete()
+            File(filesDir, PendingPair.FILE).delete()
+            bridge.serializeRequest {
+                closeSession()
+                runs.clear()
+                recentApps.clear()
+            }
+            // After unbind, whose drop marked the binding as reconnecting.
+            HandsetState.unpaired()
+            badge.endSession()
+            badge.refresh()
+            refreshNotification()
+        }
+        if (::observationHandler.isInitialized) observationHandler.post(work) else Thread(work, "fsb-unpair").start()
+    }
+
+    /**
+     * The Overview's Reconnect button, with Reconnect automatically off: dials the stored binding once, off the main
+     * thread. It never pairs and never changes a setting. When no dial starts, a dial already under way, as after a
+     * second tap, leaves the wait alone; otherwise the phone waits again only while it has a binding it can dial, so
+     * an expired or forgotten one does not keep offering a button that cannot work (review A-IN-04).
+     */
+    internal fun reconnectNow() {
+        if (!::observationHandler.isInitialized) return
+        HandsetState.waiting.value = false
+        refreshNotification()
+        observationHandler.post {
+            if (!bridge.reconnectNow()) {
+                if (bridge.dropped) HandsetState.waiting.value = HandsetState.bound.value && bridge.reconnectAuth().ok
+                refreshNotification()
+            }
+        }
+    }
+
+    /**
+     * Delete all recordings, from Settings, off the main thread: every saved session row and recording. Returns the
+     * larger of the rows and the recordings removed, so a recording with no row still counts, or -1 when the journal
+     * could not be written. The rows go first, and a recording whose row is still there stays with it: one the
+     * write could not remove, or a session that ended meanwhile. The session being recorded goes on. It never
+     * touches the pairing, the vault or app memory.
+     */
+    internal fun deleteAllSessions(): Int {
+        val journal = recorder.journal
+        val rows = journal?.deleteAll() ?: 0
+        val recordings = stills.deleteAll { journal?.ids().orEmpty() }
+        return if (rows < 0) rows else maxOf(rows, recordings)
+    }
+
+    /**
+     * Clear app memory, from Settings, off the main thread: only what memory keeps of each app. It never touches the
+     * pairing, the vault or the recordings.
+     */
+    internal fun clearMemory() {
+        memory.clear()
+    }
+
+    private fun recordingBlocked(foregroundPackage: String = foregroundInfo().packageName): Boolean =
+        supervisor.selfDisabled || locked() || bridge.dropped || deviceUiVisible() ||
+            AppAccess.hidden(foregroundPackage)
 
     private fun dispatchPerception(raw: String): HandleResult {
         val type = EnvelopeCodec.field(raw, "type")
         if (type == "mcp:get-tabs") return listAppWindows()
         val result = perception.handle(raw)
         if (type == "mcp:task-status") {
-            result.status?.let { memory.finish(foregroundInfo().packageName, it) }
+            result.status?.let {
+                memory.finish(foregroundInfo().packageName, it)
+                when (it) {
+                    "completed" -> badge.finish(VisualSession.Result.DONE)
+                    "partial" -> badge.finish(VisualSession.Result.PARTIAL, "Task partially completed")
+                    "failed" -> badge.finish(VisualSession.Result.ERROR, "Task failed")
+                }
+            }
         }
         return result.toHandle()
     }
@@ -476,22 +1059,121 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun listAppWindows(): HandleResult {
         if (recordingBlocked()) return HandleResult(false, "observation_unavailable")
         val tabs = appWindows().map { window ->
-            val label = runCatching {
-                packageManager.getApplicationLabel(packageManager.getApplicationInfo(window.pkg, 0)).toString()
-            }.getOrDefault(window.pkg)
-            mapOf(
-                "id" to window.id,
-                "tabId" to window.id,
-                "package" to window.pkg,
-                "title" to DataMark.wrap(secrets.redactVault(label)),
-                "url" to "app://${window.pkg}",
-                "active" to window.active,
-            )
+            tabRow(window.id, window.pkg, window.active, AppAccess.answer(window.pkg) == AppAccess.APP_ASK) {
+                val label = runCatching {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(window.pkg, 0)).toString()
+                }.getOrDefault(window.pkg)
+                DataMark.wrap(secrets.redactVault(label))
+            }
         }
-        val launchable = catalog.list().filter { it.packageName != packageName && !NoGoList.refuses(it.packageName) }
-            .map { mapOf("package" to it.packageName, "title" to DataMark.wrap(secrets.redactVault(it.label))) }
-        return HandleResult(true, null, mapOf("tabs" to tabs, "launchableApps" to launchable))
+        catalog.refreshIfOlder(packageManager, SystemClock.elapsedRealtime())
+        feedLaunchable()
+        val launchable = catalog.list().filter { it.packageName != packageName && !AppAccess.hidden(it.packageName) }
+        val labels = launchable.associate { it.packageName to it.label }
+        // Newest first, for open_tab. These are not windows, so they carry no tab id.
+        val recent = recentApps.list().mapNotNull { pkg ->
+            val label = labels[pkg] ?: return@mapNotNull null
+            mapOf("package" to pkg, "title" to DataMark.wrap(secrets.redactVault(label)), "url" to "app://$pkg")
+        }
+        val block = AppCatalog.block(launchable.map { it.copy(label = secrets.redactVault(it.label)) })
+        return HandleResult(
+            true,
+            null,
+            mapOf("tabs" to tabs, "recentApps" to recent, "launchableApps" to DataMark.wrap(block)),
+        )
     }
+
+    /**
+     * Answers the server's question about this phone. Nothing from a window's content leaves here,
+     * and the bridge asks it before its screen guard, so a listing never reads the screen.
+     */
+    private fun diagnostics(raw: String): HandleResult? {
+        if (EnvelopeCodec.field(raw, "type") != Diagnostics.TYPE) return null
+        // Read once: the app that is checked against the owner's modes is the app that is named.
+        val foreground = foregroundInfo()
+        if (recordingBlocked(foreground.packageName)) return HandleResult(false, "observation_unavailable")
+        // An Ask app in front is not named until the owner grants it.
+        val asked = AppAccess.answer(foreground.packageName) == AppAccess.APP_ASK
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+        return HandleResult(
+            true,
+            null,
+            Diagnostics.payload(
+                model = Build.MODEL.orEmpty(),
+                appVersion = version,
+                foregroundPackage = foreground.packageName.takeUnless { asked }.orEmpty(),
+                foregroundLabel = secrets.redactVault(foreground.label).takeUnless { asked }.orEmpty(),
+                windowCount = appWindows().size,
+            ),
+        )
+    }
+
+    /**
+     * Every window on screen, as the snapshot projector reads them, with its app and its bounds. With [overview], an
+     * application window also says whether it is the home app showing Recents, whose cards are other apps' pictures.
+     */
+    private fun shownWindows(overview: Boolean = false): List<ShownWindow> {
+        val windows = getWindows() ?: return emptyList()
+        return try {
+            windows.map { window ->
+                val root = window.root
+                val pkg = root?.packageName?.toString()?.takeIf { it.isNotEmpty() }
+                val recents = try {
+                    overview && pkg != null && window.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        showsOverview(root, pkg)
+                } finally {
+                    root?.recycle()
+                }
+                val bounds = runCatching { android.graphics.Rect().also(window::getBoundsInScreen) }.getOrNull()
+                ShownWindow(pkg, window.type, window.layer, bounds?.let { Bounds(it.left, it.top, it.right, it.bottom) }, recents)
+            }
+        } finally {
+            windows.forEach { it.recycle() }
+        }
+    }
+
+    /** Launcher3's Recents panel, which the Pixel launcher and One UI Home both show, visible in this window. */
+    private fun showsOverview(root: android.view.accessibility.AccessibilityNodeInfo, pkg: String): Boolean {
+        val found = runCatching { root.findAccessibilityNodeInfosByViewId("$pkg:id/overview_panel") }.getOrNull().orEmpty()
+        return try {
+            found.any { it.isVisibleToUser }
+        } finally {
+            found.forEach { it.recycle() }
+        }
+    }
+
+    /**
+     * What a screenshot or a still must paint black, or why it may not be taken: every window on screen is checked,
+     * not only the one in front (review CR-01). A window whose tree is not there yet, right after a launch, is waited
+     * for briefly off the main thread, as [settledForeground] does.
+     */
+    private fun captureMask(): CaptureMask {
+        var mask = ShownWindows.mask(shownWindows(overview = true), AppAccess::answer)
+        var tries = 0
+        while (mask == CaptureMask.Refuse(ShownWindows.UNREADABLE) && tries < ROOTLESS_RETRIES &&
+            Looper.myLooper() != Looper.getMainLooper()
+        ) {
+            SystemClock.sleep(ROOTLESS_WAIT_MS)
+            mask = ShownWindows.mask(shownWindows(overview = true), AppAccess::answer)
+            tries += 1
+        }
+        return mask
+    }
+
+    /**
+     * The windows on screen once the one a touch at ([x], [y]) reaches can be read. A window with no tree yet, as a
+     * dialog has right after it opens, is waited for briefly off the main thread, as [settledForeground] and
+     * [captureMask] wait (quick task 261216-pn4, re-review CR-01).
+     */
+    private fun settledWindows(x: Int, y: Int): List<ShownWindow> =
+        ShownWindows.settled({ shownWindows() }, x, y, ROOTLESS_RETRIES) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                false
+            } else {
+                SystemClock.sleep(ROOTLESS_WAIT_MS)
+                true
+            }
+        }
 
     private fun packageForWindow(id: Int): String? {
         val windows = appWindows()
@@ -506,7 +1188,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@mapNotNull null
                 val root = window.root ?: return@mapNotNull null
                 val pkg = try { root.packageName?.toString() } finally { root.recycle() }
-                if (pkg.isNullOrBlank() || pkg == packageName || NoGoList.refuses(pkg)) return@mapNotNull null
+                if (pkg.isNullOrBlank() || pkg == packageName || AppAccess.hidden(pkg)) return@mapNotNull null
                 AppWindow(window.id, pkg, window.isActive)
             }
         } finally {
@@ -521,14 +1203,26 @@ class PhoneAccessibilityService : AccessibilityService() {
             ?: return HandleResult(false, "invalid_arguments")
         val pkg = foregroundInfo().packageName
         if (supervisor.selfDisabled) return HandleResult(false, "self_disabled")
-        if (locked() || bridge.dropped || NoGoList.refuses(pkg)) {
-            mainExecutor.execute { stopAgent() }
+        val answer = AppAccess.answer(pkg)
+        if (locked() || bridge.dropped) {
+            val reason = when {
+                locked() -> "The phone was locked."
+                else -> "The pairing connection was lost."
+            }
+            mainExecutor.execute { stopAgent(reason) }
             return HandleResult(false, "observation_unavailable")
         }
         if (gateVisible || supervisor.gate.isPending) return HandleResult(false, "confirmation_pending")
-        val requested = payload.optString("domain").ifBlank { pkg }
+        val domain = payload.optString("domain").ifBlank { null }
+        // With no domain, the app in front is the default only while it is Auto (review WR-04).
+        val front = pkg.takeIf { answer == null }
+        val requested = domain ?: front
         return when (type) {
             "mcp:trigger" -> {
+                if (answer != null) {
+                    AppAccess.noteRefusal(pkg, "trigger", answer, "read")
+                    return HandleResult(false, answer)
+                }
                 if (pauseLatch.paused) return HandleResult(false, "paused")
                 val nodes = readWindows()
                 screenRefusal(nodes)?.let { return HandleResult(false, it) }
@@ -539,14 +1233,16 @@ class PhoneAccessibilityService : AccessibilityService() {
             "mcp:list-triggers" -> triggers.list(payload)
             "mcp:search-memory" -> {
                 val matches = if (payload.optString("type", "task") == "task") {
-                    memory.search(requested, payload.optString("query"), payload.optInt("topN", 5))
+                    // No domain searches every app, the one in front first.
+                    memory.search(domain, payload.optString("query"), payload.optInt("topN", 5), prefer = front)
                 } else emptyList()
                 HandleResult(true, null, mapOf("memories" to matches))
             }
-            "mcp:get-memory" -> HandleResult(true, null, mapOf("stats" to memory.stats(requested)))
+            "mcp:get-memory" -> HandleResult(true, null, mapOf("stats" to memory.stats(domain)))
             else -> {
-                val guide = PackageGuides.text[requested] ?: return HandleResult(false, "guide_not_found")
-                HandleResult(true, null, mapOf("package" to requested, "guide" to DataMark.wrap(guide)))
+                val named = requested ?: return HandleResult(false, "guide_not_found")
+                val guide = PackageGuides.text[named] ?: return HandleResult(false, "guide_not_found")
+                HandleResult(true, null, mapOf("package" to named, "guide" to DataMark.wrap(guide)))
             }
         }
     }
@@ -555,21 +1251,33 @@ class PhoneAccessibilityService : AccessibilityService() {
         val ref = EnvelopeCodec.field(raw, "ref")
         val node = liveTree.mask(ref)
         val info = foregroundInfo()
+        // A window in front that cannot be read is no app, never FSB's own (quick task 261216-pn4, re-review CR-01).
+        val front = info.packageName.takeUnless { info.rootless }
         return com.fullselfbrowsing.phone.bridge.ActionContext(
-            packageName = liveTree.packageOf(ref) ?: info.packageName,
+            packageName = liveTree.packageOf(ref) ?: front,
             nodeLabel = node?.text?.ifBlank { node.contentDescription },
             node = node,
             locked = locked(),
             pairingLost = bridge.dropped,
+            foreground = front,
         )
     }
 
     private fun showGate() {
         if (gateVisible) return
         gateVisible = true
+        badge.suppress(true)
         val intent = Intent(this, ConfirmationActivity::class.java)
+            .putExtra(ConfirmationActivity.PROMPT_ID, supervisor.gate.promptId)
+            .putExtra(ConfirmationActivity.GENERATION, bridge.connectionGeneration)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
+    }
+
+    internal fun confirmationClosed() {
+        mainExecutor.execute {
+            badge.suppress(gateVisible || deviceUiVisible() || foregroundInfo().packageName == packageName || locked())
+        }
     }
 
     private fun locked(): Boolean {
@@ -578,9 +1286,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private fun foregroundInfo(): Foreground {
-        val windows = getWindows() ?: return Foreground(packageName, "Phone", ".Service", 0)
+        val windows = getWindows() ?: return Foreground(packageName, "Phone", ".Service", 0, rootless = true)
         try {
-            val active = windows.firstOrNull { it.isActive } ?: windows.firstOrNull()
+            val candidates = windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+            // With no active window, the first window listed is usually the status bar; prefer an app's.
+            val active = candidates.firstOrNull { it.isActive }
+                ?: candidates.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && hasRoot(it) }
+                ?: candidates.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                ?: candidates.firstOrNull()
             val root = active?.root
             val pkg = root?.packageName?.toString()?.takeIf { it.isNotEmpty() } ?: packageName
             val activity = root?.className?.toString()?.substringAfterLast('.')?.let { ".$it" } ?: ".Unknown"
@@ -589,29 +1302,75 @@ class PhoneAccessibilityService : AccessibilityService() {
             } catch (_: PackageManager.NameNotFoundException) {
                 pkg
             }
+            // No tree or package to read, or no window at all: the package above is then only a stand-in.
+            val rootless = root?.packageName.isNullOrEmpty()
             root?.recycle()
-            return Foreground(pkg, label, activity, active?.id ?: 0)
+            return Foreground(pkg, label, activity, active?.id ?: 0, rootless)
         } finally {
             windows.forEach { window -> window.recycle() }
         }
     }
 
-    private fun stopAgent() {
-        supervisor.selfDisabled = true
-        gestureSink.cancelInFlight()
-        bridge.shutDown()
-        vault.disconnect()
-        capabilities.disconnect()
-        recording.cancel()
-        badge.clearActing()
-        badge.hide()
-        KillSwitch.revoke(filesDir) { disableSelf() }
+    /**
+     * Orders the agent notification's posts against a stop (review IN-07). A refresh or a re-post checks the stop
+     * and posts under this lock, and a stop marks the service disabled under it before it leaves the foreground. A
+     * post already past its check finishes first, and the stop's stopForeground removes it; a later post sees the
+     * stop and posts nothing.
+     */
+    private val notificationLock = Any()
+
+    private fun refreshNotification() {
+        mainExecutor.execute {
+            synchronized(notificationLock) {
+                if (active === this && ::notifier.isInitialized && !supervisor.selfDisabled) notifier.refresh()
+            }
+        }
     }
 
-    private fun vaultSurfaceProtected(): Boolean = vault.busy || VaultActivity.visible
+    /** Only the live, connected instance re-posts, and never after a stop: a swipe cannot bring the agent back. */
+    private fun repostNotification() = synchronized(notificationLock) { if (active === this && ::notifier.isInitialized && !supervisor.selfDisabled) notifier.repost() }
+
+    internal fun stopAgent(reason: String = "You stopped the agent.") {
+        HandsetState.stop(this, reason)
+        mainExecutor.execute { if (::notifier.isInitialized) notifier.showStopped(reason) }
+        synchronized(notificationLock) { supervisor.selfDisabled = true }
+        recentApps.clear()
+        gestureSink.cancelInFlight()
+        // Before the socket closes, so the session it ends is written without waiting for another picture.
+        stills.halt()
+        bridge.shutDown()
+        // Also when the socket had already dropped and the grace minute was running.
+        closeSession()
+        runs.clear()
+        vault.disconnect()
+        capabilities.disconnect()
+        badge.endSession()
+        badge.hide()
+        // The pending rows stay, and the Rules tab still offers Grant.
+        RequestNotifier.cancelAll(this)
+        KillSwitch.revoke(filesDir) { disableSelf() }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun vaultSurfaceProtected(): Boolean = vault.busy || VaultSurface.visible
+
+    /**
+     * The words for a call privateSurfaceVisible refused. A vault fill with no FSB screen, permission dialog or approved
+     * action in front has its own words: a login fill shows nothing on the phone (review IN-06). A card fill's sheet
+     * is that fill's own, and the fill answers once the owner chooses.
+     */
+    private fun privateSurfaceWords(): ResultWords.Words {
+        val fillAlone = vault.busy && !VaultSurface.visible && !capabilities.busy && approvedAction == null &&
+            !ReplyGrantActivity.isShowing() && !ConsentActivity.showing && !PairScanActivity.showing &&
+            !PairScanActivity.awaitingCameraPermission && !ConsentActivity.awaitingNotificationPermission
+        return if (fillAlone) ResultWords.VAULT_FILL else ResultWords.OWN_SCREEN
+    }
 
     private fun deviceUiVisible(): Boolean =
-        vaultSurfaceProtected() || ReplyGrantActivity.isShowing() || ConsentActivity.showing || PairScanActivity.showing
+        vaultSurfaceProtected() || ReplyGrantActivity.isShowing() || ConsentActivity.showing ||
+            PairScanActivity.showing || PairScanActivity.awaitingCameraPermission ||
+            ConsentActivity.awaitingNotificationPermission
 
     internal fun screenRefusal(nodes: List<UiNode>): String? {
         if (supervisor.selfDisabled) return "self_disabled"
@@ -627,12 +1386,55 @@ class PhoneAccessibilityService : AccessibilityService() {
             "mcp:trigger", "mcp:stop-trigger", "mcp:get-trigger-status", "mcp:list-triggers",
             "mcp:search-memory", "mcp:get-memory", "mcp:get-site-guides",
         )
-        var active: PhoneAccessibilityService? = null
-            private set
+        private val connected = MutableStateFlow<PhoneAccessibilityService?>(null)
+
+        /**
+         * The connected service, as state a screen can collect: set in onServiceConnected, cleared in onDestroy.
+         * The control panel shows the Kill Switch from it, so the button follows the service while the panel is
+         * open, not only when the panel resumes (review WR-01).
+         */
+        internal val activeState: StateFlow<PhoneAccessibilityService?> = connected.asStateFlow()
+
+        var active: PhoneAccessibilityService?
+            get() = connected.value
+            private set(value) {
+                connected.value = value
+            }
     }
 }
 
+internal class PendingContentChanges {
+    private val packages = mutableMapOf<String, Long>()
+
+    @Synchronized
+    fun add(pkg: String, generation: Long) {
+        packages[pkg] = generation
+    }
+
+    @Synchronized
+    fun drain(generation: Long): Set<String> {
+        val sources = packages.filterValues { it == generation }.keys
+        packages.entries.removeAll { it.value <= generation }
+        return sources
+    }
+
+    @Synchronized
+    fun clear() = packages.clear()
+}
+
 private data class AppWindow(val id: Int, val pkg: String, val active: Boolean)
+
+/**
+ * One window as list_tabs names it. A window of an app set to Ask is not named, and never marked active, until the
+ * owner grants it, as the diagnostics blank it (binding answer 6, review WR-04). Its id stays, so switch_tab to it
+ * is refused as app_ask and queues the request. [title] is read only for a window that is named.
+ */
+internal fun tabRow(id: Int, pkg: String, active: Boolean, asked: Boolean, title: () -> String): Map<String, Any?> =
+    if (asked) {
+        mapOf("id" to id, "tabId" to id, "package" to "", "title" to "", "url" to "", "active" to false)
+    } else {
+        mapOf("id" to id, "tabId" to id, "package" to pkg, "title" to title(), "url" to "app://$pkg", "active" to active)
+    }
 
 object PhoneEventWiring {
     fun onAccessibilityEvent(eventType: Int, sink: GestureSink, latch: PauseLatch) {
@@ -644,11 +1446,26 @@ object PhoneEventWiring {
 }
 
 private class Foreground(
+    /** The app in front, or FSB's own package standing in when [rootless]. */
     val packageName: String,
     val label: String,
     val activity: String,
     val windowId: Int,
+    /** No tree or package could be read for the window in front, or no window was listed. */
+    val rootless: Boolean = false,
 )
+
+private fun hasRoot(window: AccessibilityWindowInfo): Boolean {
+    val root = window.root ?: return false
+    root.recycle()
+    return true
+}
+
+private const val ROOTLESS_RETRIES = 3
+private const val ROOTLESS_WAIT_MS = 100L
+/** How long a dropped socket may stay away before its session ends. The server's own idle rule is a minute. */
+
+
 
 private fun ActionResult.toHandle(): HandleResult {
     return HandleResult(
@@ -660,7 +1477,7 @@ private fun ActionResult.toHandle(): HandleResult {
             "hadEffect" to hadEffect,
             "errorCode" to errorCode,
             "change_report" to changeReport,
-        ),
+        ) + ResultWords.fields(errorCode),
     )
 }
 
@@ -674,6 +1491,8 @@ private fun PerceptionResult.toHandle(): HandleResult {
             "image" to image,
             "mimeType" to mimeType,
             "elementCount" to elementCount,
-        ),
+            // The server reads a fail_task result as the task's outcome only when it names the tool.
+            "tool" to tool,
+        ) + StaleRef.fields(errorCode),
     )
 }
